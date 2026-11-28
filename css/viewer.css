@@ -234,16 +234,16 @@ details summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-
 details[open] { display: flex; flex-direction: column; gap: 8px; }
 
 /* selection bar */
-#selbar { position: fixed; z-index: 20; display: flex; gap: 2px; background: var(--text); color: var(--bg); border-radius: 8px; padding: 3px; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
+#selbar { position: fixed; z-index: 20; display: flex; gap: 4px; background: var(--text); color: var(--bg); border-radius: 12px; padding: 5px 6px; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
 #selbar[hidden] { display: none; }
-#selbar button { border: 0; background: none; color: inherit; padding: 5px 9px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+#selbar button { border: 0; background: none; color: inherit; min-height: 38px; padding: 0 14px; border-radius: 8px; cursor: pointer; font-size: 14.5px; }
 #selbar button:hover { background: rgba(127,127,127,.35); }
-#selbar { align-items: center; }
-#selbar .hl-label { font-size: 13px; padding: 0 4px 0 8px; opacity: .8; border-left: 1px solid rgba(127,127,127,.5); margin-left: 2px; }
-#selbar .hl-dot { width: 20px; height: 20px; padding: 0; margin: 0 2px; border-radius: 50%; background: var(--c); border: 2px solid transparent; }
+#selbar { align-items: center; flex-wrap: wrap; max-width: calc(100vw - 16px); box-sizing: border-box; }
+#selbar .hl-label { font-size: 14.5px; padding: 0 6px 0 12px; opacity: .8; border-left: 1px solid rgba(127,127,127,.5); margin-left: 2px; }
+#selbar .hl-dot { width: 32px; height: 32px; min-height: 0; padding: 0; margin: 0 3px; flex: none; border-radius: 50%; background: var(--c); border: 2px solid transparent; }
 #selbar .hl-dot[data-c]:hover { background: var(--c); }
-#selbar .hl-dot:hover { transform: scale(1.12); }
-#selbar .hl-dot.active { border-color: var(--bg); box-shadow: 0 0 0 1px var(--text); }
+#selbar .hl-dot:hover { transform: scale(1.1); }
+#selbar .hl-dot.active { border: 3px solid var(--bg); box-shadow: 0 0 0 2px var(--text); }
 #selbar .hl-custom { position: relative; display: inline-block; cursor: pointer; box-sizing: border-box; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
 #selbar .hl-custom.active { background: var(--c); }
 #selbar .hl-custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
