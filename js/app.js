@@ -1243,6 +1243,85 @@ function localPath() {
   try { return decodeURIComponent(new URL(S.url).pathname).split("/").filter(Boolean); } catch { return null; }
 }
 
+// ---------------------------------------------------------------- save helper
+// The optional save helper (native messaging host com.hafij.inkwell, native-host/install.sh) writes the
+// PDF back to the path it was opened from, anywhere on disk: no folder list, no browser flag, no prompts.
+const NATIVE = "com.hafij.inkwell";
+let nPort = null, nRid = 0, nAvail = null, nIdle = 0;
+const nWait = new Map();
+function nativeCall(msg, ms = 20000) {
+  return new Promise((res, rej) => {
+    try {
+      if (!nPort) {
+        const port = chrome.runtime.connectNative(NATIVE);
+        nPort = port;
+        port.onMessage.addListener((m) => {
+          const w = nWait.get(m.rid);
+          if (w) { nWait.delete(m.rid); clearTimeout(w.t); w.res(m); }
+        });
+        port.onDisconnect.addListener(() => {
+          const err = new Error(chrome.runtime.lastError?.message || "save helper closed");
+          if (nPort === port) nPort = null;
+          for (const w of nWait.values()) { clearTimeout(w.t); w.rej(err); }
+          nWait.clear();
+        });
+      }
+      const rid = ++nRid;
+      const t = setTimeout(() => { nWait.delete(rid); rej(new Error("save helper did not answer")); }, ms);
+      nWait.set(rid, { res, rej, t });
+      nPort.postMessage({ ...msg, rid });
+      // close the helper when idle; the next save starts it again
+      clearTimeout(nIdle);
+      nIdle = setTimeout(() => { if (!nWait.size && nPort) { nPort.disconnect(); nPort = null; } }, 120000);
+    } catch (e) { rej(e); }
+  });
+}
+/** Is the save helper installed? fresh: ask again (after an install) instead of the remembered answer. */
+async function nativeAvailable(fresh) {
+  if (!globalThis.chrome?.runtime?.connectNative) return false;
+  if (nAvail !== null && !fresh) return nAvail;
+  nAvail = await nativeCall({ op: "ping" }, 3000).then((r) => !!r.ok, () => false);
+  return nAvail;
+}
+function b64(u8) {
+  if (u8.toBase64) return u8.toBase64();
+  let s = "";
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+/** Write bytes to path through the helper. expectSize: refuse if the file on disk is no longer that size. */
+async function nativeWrite(path, bytes, expectSize) {
+  const id = "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const ok = (r) => {
+    if (r.ok) return r;
+    if (r.error === "changed on disk") throw new Error(`${path.split("/").pop()} was changed by another program since Inkwell opened it. Reopen it, then save (your ink is kept in the browser).`);
+    throw new Error("Save helper: " + r.error);
+  };
+  ok(await nativeCall({ op: "begin", id, path, size: bytes.length, expectSize: expectSize ?? null }));
+  const C = 3 << 20;
+  for (let i = 0; i < bytes.length; i += C) ok(await nativeCall({ op: "chunk", id, data: b64(bytes.subarray(i, i + C)) }));
+  return ok(await nativeCall({ op: "commit", id }, 60000));
+}
+/** A save target written through the helper (never stored in IndexedDB). */
+const nativeHandle = (path) => ({ native: true, path, name: path.split("/").pop() });
+
+/** Point saving at the opened file (or the .xopp next to it) through the save helper, if it is installed. */
+async function linkNative(fresh) {
+  const parts = localPath();
+  if (!parts || !(await nativeAvailable(fresh))) return null;
+  const pdfPath = "/" + parts.join("/");
+  if (isXo()) {
+    if (S.xoppHandle && !S.xoppHandle.native) return null; // a .xopp the user picked: keep it
+    const name = S.xoppFound?.url ? decodeURIComponent(S.xoppFound.url.split("/").pop()) : parts[parts.length - 1].replace(/\.pdf$/i, "") + ".xopp";
+    S.xoppHandle = nativeHandle(pdfPath.replace(/[^/]*$/, name));
+    S.xoppIgnore = false;
+    S.xoppFound = { ...(S.xoppFound || {}), name };
+    return S.xoppHandle;
+  }
+  S.handle = nativeHandle(pdfPath);
+  return S.handle;
+}
+
 /** The original PDF (and its folder) through a folder the user allowed. ask: may show the browser's permission prompt. */
 async function originalFile(ask) {
   const parts = localPath();
@@ -1321,7 +1400,7 @@ function noFileAccess() {
   setFileState("ask");
   const brave = !!navigator.brave;
   const msg = brave
-    ? `Brave has file saving turned off, so Inkwell can't replace ${S.name}. Turn it on once: open ${FSA_FLAG}, set it to Enabled, relaunch Brave. Your ink is kept in the browser meanwhile.`
+    ? `Brave has file saving turned off, so Inkwell can't replace ${S.name}. Install the Inkwell save helper (native-host/install.sh) — or open ${FSA_FLAG}, set it to Enabled and relaunch Brave. Your ink is kept in the browser meanwhile.`
     : `This browser can't write files, so Inkwell can't replace ${S.name}. Your ink is kept in the browser; use Export or Save as for a copy.`;
   if (brave) toastAction(msg, "Open setting", openFsaFlag, 25000);
   else toast(msg, 9000);
@@ -1358,7 +1437,10 @@ async function renderFolders() {
     return li;
   }));
   $("#folder-none").hidden = all.length > 0;
-  $("#fsa-off").hidden = !fsaMissing();
+  const helper = await nativeAvailable(true);
+  $("#native-on").hidden = !helper;
+  $("#native-off").hidden = helper;
+  $("#fsa-off").hidden = helper || !fsaMissing();
   $("#folder-add").disabled = fsaMissing();
 }
 const targetHandle = () => (isXo() ? S.xoppHandle : S.handle);
@@ -1370,9 +1452,10 @@ async function initFileSave() {
 }
 
 async function refreshFileMode() {
-  if (!targetHandle()) await linkOriginal(false, false).catch(() => null);
-  const h = targetHandle();
-  S.file.mode = h && (await writePermission(h, false)) ? "on" : "ask";
+  let h = targetHandle();
+  if (!h || (!h.native && !(await writePermission(h, false)))) h = (await linkNative(false).catch(() => null)) || h;
+  if (!h) { await linkOriginal(false, false).catch(() => null); h = targetHandle(); }
+  S.file.mode = h && (h.native || (await writePermission(h, false))) ? "on" : "ask";
   const fromTarget = isXo() ? S.xoppLoaded : S.file.fromFile;
   if (S.file.dirty) fileChanged();
   else setFileState(fromTarget ? (S.file.mode === "on" ? "saved" : "infile") : "idle");
@@ -1492,14 +1575,14 @@ async function pickSaveHandle() {
     if (isXo()) {
       const h = await showSaveFilePicker({
         suggestedName: S.name.replace(/\.pdf$/i, "") + ".xopp",
-        startIn: S.xoppHandle || S.handle || "documents",
+        startIn: [S.xoppHandle, S.handle].find((x) => x && !x.native) || "documents",
         types: [{ description: "Xournal++ notes", accept: { "application/octet-stream": [".xopp"] } }],
       });
       setXoppHandle(h);
       S.file.mode = "on";
       return true;
     }
-    const h = await showSaveFilePicker({ suggestedName: S.name, startIn: S.handle || "documents", types: [{ description: "PDF", accept: { "application/pdf": [".pdf"] } }] });
+    const h = await showSaveFilePicker({ suggestedName: S.name, startIn: (!S.handle?.native && S.handle) || "documents", types: [{ description: "PDF", accept: { "application/pdf": [".pdf"] } }] });
     S.handle = h;
     S.name = h.name;
     document.title = `${S.name} – Inkwell PDF`;
@@ -1535,8 +1618,9 @@ async function saveToFile(userAction, quiet = false) {
     if (!userAction) return;
     let h = targetHandle();
     S.file.denied = false;
+    if (!h?.native) h = (await linkNative(true).catch(() => null)) || h;
     if (!h) h = await linkOriginal(true);
-    if (h && (await writePermission(h, true))) {
+    if (h && (h.native || (await writePermission(h, true)))) {
       S.file.mode = "on";
     } else if (!h && S.file.denied) {
       // The folder is allowed, but the browser wants a fresh OK this session and it was not given.
@@ -1582,9 +1666,14 @@ async function saveToFile(userAction, quiet = false) {
       out = await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform), { id: S.fp });
     }
     if (S.pdf !== doc || targetHandle() !== h) { S.file.dirty = true; return; }
-    const w = await h.createWritable();
-    await w.write(out);
-    await w.close();
+    if (h.native) {
+      const bytes = out instanceof Uint8Array ? out : new Uint8Array(await new Response(out).arrayBuffer());
+      await nativeWrite(h.path, bytes, xo ? null : S.diskSize);
+    } else {
+      const w = await h.createWritable();
+      await w.write(out);
+      await w.close();
+    }
     if (!xo && h === S.handle) S.diskSize = out.length;
     setFileState("saved");
   } catch (e) {
