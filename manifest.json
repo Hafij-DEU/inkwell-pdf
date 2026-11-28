@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "Inkwell PDF",
+  "short_name": "Inkwell",
+  "version": "0.5.1",
+  "description": "Read, write on and annotate PDFs like Xournal++, with an AI sidebar (OpenRouter) that answers with page links.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1kHxXxM1XQLWebhwSj7xlMajoGVTgVyP1wmGlDj3keg1YE7zX4K5hhQT5VAzqWEkSjs+TxGoyVhlfFZzRlhMKS0fiTmZPQ30tSlqnZdr2lZRltLVcC7ljMlQ2HxqZEMB6yLaxueW+RmfcA73RA1WzO1nGEdTu2hlXZE5F6CnsL+pTKPZ+7jKZowybl2qDUKP795GeXHUWlh6FW70wYKJiuxEJFAAPafMR1ZIM9QUxhvD8X5DWVn+urPyAyzPrPQT0sTr7yWNZBd0HFw7FClMSO5FPHXkEF6doaUGgF6rpmDEuoOi7alrdR0u4VcRhB2iGTO3TOvXjRaBlfX9fB/0xwIDAQAB",
+  "minimum_chrome_version": "120",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Open Inkwell PDF",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "contextMenus",
+    "activeTab",
+    "unlimitedStorage",
+    "webNavigation",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "https://openrouter.ai/*",
+    "file:///*",
+    "https://gemini.google.com/*",
+    "https://chatgpt.com/*",
+    "https://accounts.google.com/*",
+    "https://auth.openai.com/*"
+  ],
+  "optional_host_permissions": [
+    "<all_urls>"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "js/webai-bridge.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

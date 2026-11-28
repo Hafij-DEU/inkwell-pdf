@@ -1,0 +1,46 @@
+# Inkwell PDF (browser extension)
+
+Xournal++-style PDF annotator for Chrome, Brave and Edge with an AI sidebar (OpenRouter or any OpenAI-compatible server).
+
+## Install (unpacked)
+With [App Hub](https://github.com/Hafij-DEU/Application-hub): install **Inkwell PDF** in My Apps ▸ Browser extensions. It unpacks the latest release into `~/Documents/Inkwell PDF Browser Extension` and keeps that folder up to date.
+
+Then, once:
+1. Open `chrome://extensions` (Brave: `brave://extensions`, Edge: `edge://extensions`).
+2. Turn on **Developer mode**.
+3. Click **Load unpacked** and pick `~/Documents/Inkwell PDF Browser Extension` (or this folder, or an unzipped release `.zip`).
+4. Optional: in the extension's **Details**, turn on **Allow access to file URLs** to open `file:///…pdf` tabs.
+
+After an update, click the reload button on Inkwell's card in the extensions page. The extension ID is fixed by the `key` in `manifest.json` (`obnjolopihoilnemnlcekpnbokjfcmdb`), so the ID, settings and ink kept in the browser stay the same whichever folder it is loaded from.
+
+Click the toolbar icon to open the viewer. On a PDF tab, the icon reopens that PDF in Inkwell. Right-click a PDF link → **Open PDF in Inkwell**.
+
+## Features
+- PDF links and local PDFs (file://) open in Inkwell instead of the browser's own viewer. Turn this off by right-clicking the toolbar icon and unticking "Open PDFs in Inkwell automatically". For local files, turn on "Allow access to file URLs" for Inkwell on the extensions page. Add `#noinkwell` to a PDF address to use the browser's viewer once.
+- Pages with thumbnails, zoom (Ctrl+wheel), find (Ctrl+F), text selection.
+- Pen (pressure with a stylus), highlighter, eraser, text, images (Ctrl+V paste, Insert image, drop on a page).
+- Move tool (M): drag ink, text or images; drag an image's corner to resize (Shift = free ratio); arrows nudge; Delete removes.
+- Undo/redo; ink autosaves per PDF in the browser and comes back when the same PDF is opened again.
+- Save into the PDF, like Edge (Ctrl+S or the "Save PDF…" button): ink is written into the PDF file as normal annotations, so other readers show it. After the first save, later edits save to the same file by themselves. Inkwell also stores its own copy of the ink inside the PDF, so it stays editable (pressure, images, text) when you open the file again. Files opened from a web link are downloaded instead. Password-protected PDFs cannot be rewritten; use export.
+- The arrow next to Save opens the save menu:
+  - Save ink into: the PDF itself (like Edge) or a .xopp file (like Xournal++; the PDF stays unchanged, and this also works for password-protected PDFs).
+  - Autosave on/off (off = save only when you press Ctrl+S).
+  - Save as… (Ctrl+Shift+S), Import .xopp…, Export flattened PDF (Ctrl+E), Save a .xopp copy (Ctrl+Alt+S).
+- When a PDF is opened from a link or a file:// address, Inkwell looks for `name.xopp` or `name.pdf.xopp` in the same folder, like Xournal++. If the PDF has no ink yet, the .xopp ink loads by itself; otherwise Inkwell asks. PDFs picked with Open can't see their folder: pick the PDF and its .xopp together, or use Import .xopp. Once a PDF has a .xopp (imported or saved), Inkwell checks it again every time the PDF opens and offers its ink when it differs.
+  - Remove name.xopp… in the menu deletes that .xopp from disk (after asking), or, for a .xopp found by address, stops Inkwell from using it for that PDF.
+- Ctrl+Z / Ctrl+Y undo and redo also after saving; the undone state is saved like any other change.
+- Web tab in the AI sidebar: the Gemini or ChatGPT website with your own login (no API key). Send page / Send selection puts the PDF text into the site's prompt box; you press Send. If sign-in fails inside the sidebar, use Open in tab, sign in there, and come back. To allow this, Inkwell removes the "do not show me inside other pages" headers (X-Frame-Options, Content-Security-Policy) from those sites, only when Inkwell's own sidebar loads them.
+- AI sidebar (Ctrl+J): chat with page links ([p. N] jumps to the page), AI search (finds passages and highlights them), Summarize page/document, select text → Ask AI / Explain / Translate / Highlight (yellow, green, blue, pink, orange or any colour). Scanned pages are sent as an image to vision models.
+
+## AI setup
+AI settings (gear icon): paste an OpenRouter key from https://openrouter.ai/keys, pick a model (Load model list, “Free models only”). Advanced: base URL for Ollama (`http://localhost:11434/v1`, no key) or another OpenAI-compatible server. The PDF text you ask about is sent to that provider.
+
+## Shortcuts
+V select text · P pen · H highlighter · E eraser · T text · M move · Ctrl+O open · Ctrl+S save · Ctrl+Shift+S save as · Ctrl+Alt+S save .xopp · Ctrl+E export · Ctrl+Z/Y undo/redo · F9 thumbnails.
+
+## Develop / test
+- `python3 -I tests/mock_server.py 8781 sample.pdf` serves the viewer at http://localhost:8781/viewer.html plus a fake AI at `/v1` (set base URL to `http://localhost:8781/v1`).
+- `python3 tests/make_sample_pdf.py sample.pdf` makes a 5-page test PDF.
+- `python3 tools/make_icons.py` redraws the icons.
+
+Third-party: pdf.js 6.5.438 (Apache-2.0), pdf-lib 1.17.1 (MIT) in `vendor/`.

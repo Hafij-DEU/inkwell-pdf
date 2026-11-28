@@ -1,0 +1,117 @@
+// Thin layer over browser APIs so the same code runs as an extension page,
+// as a plain web page (tests) and later inside a Tauri window.
+
+const hasChrome = typeof chrome !== "undefined" && !!chrome.storage?.local;
+
+export const isExtension = hasChrome;
+
+// ---------- settings (small key/value) ----------
+const LS_PREFIX = "inkwell:";
+
+export async function getSetting(key, fallback) {
+  try {
+    if (hasChrome) {
+      const r = await chrome.storage.local.get(key);
+      return r[key] === undefined ? fallback : r[key];
+    }
+    const v = localStorage.getItem(LS_PREFIX + key);
+    return v === null ? fallback : JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+}
+
+export async function setSetting(key, value) {
+  try {
+    if (hasChrome) return await chrome.storage.local.set({ [key]: value });
+    localStorage.setItem(LS_PREFIX + key, JSON.stringify(value));
+  } catch (e) {
+    console.warn("setting not saved", key, e);
+  }
+}
+
+// ---------- IndexedDB: notes (ink per PDF) and recent files ----------
+let dbPromise = null;
+function db() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open("inkwell", 1);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        d.createObjectStore("notes");      // key: pdf fingerprint
+        d.createObjectStore("recent");     // key: pdf fingerprint
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbPromise;
+}
+
+async function tx(store, mode, fn) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const t = d.transaction(store, mode);
+    const s = t.objectStore(store);
+    const req = fn(s);
+    t.oncomplete = () => resolve(req?.result);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
+  });
+}
+
+export const idbGet = (store, key) => tx(store, "readonly", (s) => s.get(key));
+export const idbPut = (store, key, val) => tx(store, "readwrite", (s) => s.put(val, key));
+export const idbDel = (store, key) => tx(store, "readwrite", (s) => s.delete(key));
+export const idbAll = (store) => tx(store, "readonly", (s) => s.getAll());
+
+// ---------- permissions for remote URLs ----------
+export function originPattern(url) {
+  const u = new URL(url);
+  if (u.protocol === "file:") return "file:///*";
+  return `${u.protocol}//${u.hostname}/*`;
+}
+
+export async function hasOrigin(url) {
+  if (!hasChrome || !chrome.permissions) return true;
+  return chrome.permissions.contains({ origins: [originPattern(url)] });
+}
+
+/** Must be called from a click handler. */
+export async function requestOrigin(url) {
+  if (!hasChrome || !chrome.permissions) return true;
+  return chrome.permissions.request({ origins: [originPattern(url)] });
+}
+
+/** One grant for PDFs on every web site, so opened links load without asking again. Click handler only. */
+export async function requestAllSites() {
+  if (!hasChrome || !chrome.permissions) return true;
+  return chrome.permissions.request({ origins: ["http://*/*", "https://*/*"] });
+}
+
+export async function fileSchemeAllowed() {
+  if (!hasChrome || !chrome.extension?.isAllowedFileSchemeAccess) return true;
+  return chrome.extension.isAllowedFileSchemeAccess();
+}
+
+/** Fetch bytes of a URL. file:// needs XHR (fetch refuses that scheme). */
+export function fetchBytes(url) {
+  if (url.startsWith("file:")) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open("GET", url);
+      x.responseType = "arraybuffer";
+      x.onload = () => (x.response ? resolve(new Uint8Array(x.response)) : reject(new Error("Empty file")));
+      x.onerror = () => reject(new Error("Could not read the file"));
+      x.send();
+    });
+  }
+  return fetch(url, { credentials: "include" }).then(async (r) => {
+    if (!r.ok) throw new Error(`HTTP ${r.status} while downloading the PDF`);
+    return new Uint8Array(await r.arrayBuffer());
+  });
+}
+
+export function extensionsPageUrl() {
+  return hasChrome ? `chrome://extensions/?id=${chrome.runtime.id}` : "";
+}

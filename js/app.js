@@ -1,0 +1,2126 @@
+// Inkwell PDF — viewer, ink editor and AI sidebar.
+import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
+import * as P from "./platform.js";
+import { parseXopp, buildXopp, buildXoppXml } from "./xopp.js";
+import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, FONT_STACK, translateItem, geometry, onImageLoad } from "./ink.js";
+import { renderMarkdown } from "./md.js";
+import * as AI from "./ai.js";
+
+const PDFJS = new URL("../vendor/pdfjs/", import.meta.url).href;
+pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs";
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const viewer = $("#viewer"), pagesEl = $("#pages"), thumbsEl = $("#thumbs");
+
+const COLORS = ["#000000", "#3333cc", "#e02020", "#008000", "#ff8000", "#c000c0", "#ffd800", "#808080"];
+const WIDTHS = {
+  pen: [0.85, 1.41, 2.26],
+  highlighter: [8, 12, 18],
+  eraser: [3, 7, 14],      // radius
+  text: [10, 14, 20],      // font size
+};
+const HL_ALPHA = 0.5;
+
+const S = {
+  pdf: null, bytes: null, name: "", fp: null, handle: null, url: null,
+  vp1: [],            // pdf.js viewports at scale 1
+  pages: [],          // per page DOM state
+  items: new Map(),   // page index -> items
+  scale: 1.25, fit: true,
+  tool: "pen",
+  color: { pen: "#000000", highlighter: "#ffd800", text: "#000000" },
+  widthIdx: { pen: 1, highlighter: 1, eraser: 1, text: 1 },
+  undo: [], redo: [],
+  cur: 0,
+  texts: null,        // page texts for AI/find
+  find: { q: "", hits: [], idx: -1 },
+  penSeen: false,
+  dirty: false,
+  file: { mode: "none", auto: true, target: "pdf", dirty: false, saving: false, pending: false, rewritable: undefined, fromFile: null },
+  sel: null,          // { page, item } picked with the Move tool
+};
+
+// ---------------------------------------------------------------- utilities
+let toastTimer = 0;
+function toast(msg, ms = 3200) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), ms);
+}
+function toastAction(msg, label, fn, ms = 15000) {
+  const t = $("#toast");
+  t.textContent = msg;
+  const b = document.createElement("button");
+  b.className = "toast-btn";
+  b.textContent = label;
+  b.onclick = () => { t.hidden = true; fn(); };
+  t.append(b);
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), ms);
+}
+const hexToRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const itemsOf = (i) => { if (!S.items.has(i)) S.items.set(i, []); return S.items.get(i); };
+const dpr = () => window.devicePixelRatio || 1;
+
+function download(bytes, name, type) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function saveBytes(bytes, name, type, ext) {
+  if (window.showSaveFilePicker) {
+    try {
+      const h = await showSaveFilePicker({ suggestedName: name, types: [{ description: ext.toUpperCase(), accept: { [type]: ["." + ext] } }] });
+      const w = await h.createWritable();
+      await w.write(bytes);
+      await w.close();
+      return h.name;
+    } catch (e) {
+      if (e.name === "AbortError") return null;
+      console.warn("save picker failed, downloading instead", e);
+    }
+  }
+  download(bytes, name, type);
+  return name;
+}
+
+// ---------------------------------------------------------------- opening
+async function pickFiles() {
+  if (window.showOpenFilePicker) {
+    try {
+      const hs = await showOpenFilePicker({
+        multiple: true,
+        types: [{ description: "PDF or Xournal++ notes", accept: { "application/pdf": [".pdf"], "application/octet-stream": [".xopp"] } }],
+      });
+      return Promise.all(hs.map(async (h) => ({ file: await h.getFile(), handle: h })));
+    } catch (e) {
+      if (e.name === "AbortError") return [];
+    }
+  }
+  return new Promise((resolve) => {
+    const inp = $("#file-input");
+    inp.value = "";
+    inp.onchange = () => resolve([...inp.files].map((f) => ({ file: f, handle: null })));
+    inp.click();
+  });
+}
+
+let pendingXopp = null;
+
+async function openEntries(entries) {
+  if (!entries.length) return;
+  const pdfE = entries.find((e) => /\.pdf$/i.test(e.file.name) || e.file.type === "application/pdf");
+  const xoppE = entries.find((e) => /\.xopp$/i.test(e.file.name));
+  try {
+    let xopp = null;
+    if (xoppE) xopp = await parseXopp(new Uint8Array(await xoppE.file.arrayBuffer()));
+    if (pdfE) {
+      await loadPdf(new Uint8Array(await pdfE.file.arrayBuffer()), pdfE.file.name, { handle: pdfE.handle });
+      if (xopp || pendingXopp) {
+        applyXopp(xopp || pendingXopp);
+        if (xoppE?.handle) setXoppHandle(xoppE.handle);
+      }
+      pendingXopp = null;
+    } else if (xopp) {
+      if (!xopp.pages.some((p) => p.pdfPage != null)) {
+        toast("This .xopp has no PDF background. Only notes on PDFs are supported for now.", 6000);
+        return;
+      }
+      pendingXopp = xopp;
+      showPrompt(`These notes belong to “${xopp.pdfName || "a PDF"}”. Choose that PDF to open them.`, "Choose PDF", async () => {
+        openEntries(await pickFiles());
+      });
+    } else {
+      toast("Pick a .pdf or .xopp file.");
+    }
+  } catch (e) {
+    console.error(e);
+    toast("Could not open: " + (e.message || e), 6000);
+  }
+}
+
+function applyXopp(x) {
+  const add = new Map();
+  let blank = 0;
+  for (const pg of x.pages) {
+    if (pg.pdfPage == null) { blank++; continue; }
+    if (pg.pdfPage >= S.vp1.length) continue;
+    if (!add.has(pg.pdfPage)) add.set(pg.pdfPage, []);
+    add.get(pg.pdfPage).push(...pg.items);
+  }
+  for (const [i, items] of add) S.items.set(i, items);
+  S.undo = []; S.redo = [];
+  updateUndoButtons();
+  S.pages.forEach((_, i) => drawInk(i));
+  refreshThumbInk();
+  markDirty();
+  const n = [...add.values()].reduce((a, l) => a + l.length, 0);
+  toast(`Loaded ${n} ink item${n === 1 ? "" : "s"} from the .xopp` + (blank ? ` — ${blank} blank page${blank > 1 ? "s" : ""} skipped (not supported yet)` : ""), 5000);
+}
+
+function showPrompt(msg, label, onClick) {
+  $("#welcome").hidden = false;
+  $("#url-prompt").hidden = false;
+  $("#url-msg").textContent = msg;
+  const b = $("#url-allow");
+  b.textContent = label;
+  b.onclick = onClick;
+}
+
+async function openUrl(url) {
+  try {
+    if (url.startsWith("file:") && !(await P.fileSchemeAllowed())) {
+      showPrompt("To open local files from the address bar, turn on “Allow access to file URLs” for Inkwell PDF on the extensions page. Or use Open.", "Open extensions page", () => {
+        chrome.tabs.create({ url: P.extensionsPageUrl() });
+      });
+      return;
+    }
+    if (!(await P.hasOrigin(url))) {
+      showPrompt(`Inkwell needs your permission once to read PDFs from web sites (now: ${new URL(url).host}).`, "Allow and open", async () => {
+        if ((await P.requestAllSites()) || (await P.requestOrigin(url))) openUrl(url);
+        else toast("Permission not given.");
+      });
+      return;
+    }
+    toast("Downloading PDF…", 60000);
+    const bytes = await P.fetchBytes(url);
+    $("#toast").hidden = true;
+    const name = decodeURIComponent(new URL(url).pathname.split("/").pop() || "document.pdf");
+    await loadPdf(bytes, name, { url });
+    detectSiblingXopp(url);
+  } catch (e) {
+    console.error(e);
+    toast("Could not open the PDF: " + (e.message || e), 7000);
+  }
+}
+
+/** Like Xournal++: look for "name.xopp" or "name.pdf.xopp" in the PDF's folder. */
+async function detectSiblingXopp(url) {
+  const u = new URL(url);
+  u.hash = ""; u.search = "";
+  const base = u.href.replace(/\.pdf$/i, "");
+  const doc = S.pdf;
+  for (const cand of [base + ".xopp", u.href + ".xopp"]) {
+    let x;
+    try {
+      const bytes = await P.fetchBytes(cand);
+      if (!bytes?.length) continue;
+      x = await parseXopp(bytes);
+    } catch { continue; }
+    if (S.pdf !== doc) return;
+    if (offerXopp(x, decodeURIComponent(cand.split("/").pop()), { url: cand })) return;
+  }
+}
+
+/** The .xopp this PDF was opened or saved with before: read it again if the browser still allows it. */
+async function checkRememberedXopp() {
+  const h = S.xoppHandle;
+  const doc = S.pdf;
+  if (!h || S.xoppIgnore) return;
+  try {
+    if ((await h.queryPermission?.({ mode: "read" })) !== "granted") return;
+    const f = await h.getFile();
+    const x = await parseXopp(new Uint8Array(await f.arrayBuffer()));
+    if (S.pdf === doc) offerXopp(x, f.name, { handle: h });
+  } catch (e) {
+    console.info("remembered .xopp not readable", e);
+  }
+}
+
+// Compare ink only (not page sizes): one entry per PDF page that has ink, in page order.
+const inkSignature = (pages) => buildXoppXml("", pages
+  .filter((p) => p.pdfPage != null && p.items.length)
+  .sort((a, b) => a.pdfPage - b.pdfPage)
+  .map((p) => ({ width: 0, height: 0, pdfPage: p.pdfPage, items: p.items })));
+
+/** Found a .xopp for this PDF: load it, or ask when it differs from the ink already here. Returns true if it had ink. */
+function offerXopp(x, fname, where) {
+  const n = x.pages.reduce((a, p) => a + (p.pdfPage != null ? p.items.length : 0), 0);
+  if (!n || S.xoppIgnore) return false;
+  const doc = S.pdf;
+  S.xoppFound = { name: fname, ...where };
+  const load = () => { if (S.pdf === doc) { applyXopp(x); S.xoppLoaded = true; } };
+  const have = [...S.items.values()].reduce((a, l) => a + l.length, 0);
+  if (!have) { load(); return true; }
+  if (inkSignature(x.pages) === inkSignature(xoppPages())) { S.xoppLoaded = true; return true; }
+  toastAction(`${fname} next to this PDF has different ink (${n} item${n === 1 ? "" : "s"}).`, "Load its ink", load);
+  return true;
+}
+
+async function removeXopp() {
+  const f = S.xoppFound || (S.xoppHandle && { name: S.xoppHandle.name, handle: S.xoppHandle });
+  if (!f) return;
+  const keep = isXo() ? "Your ink stays in Inkwell (in this browser)." : "Your ink stays in Inkwell and in the PDF if you saved it there.";
+  if (f.handle?.remove) {
+    if (!confirm(`Delete ${f.name} from disk?\n\n${keep} This cannot be undone.`)) return;
+    try {
+      if (!(await writePermission(f.handle, true))) { toast("Permission to delete was not given."); return; }
+      await f.handle.remove();
+      toast(`Deleted ${f.name}.`);
+      forgetXopp(false);
+    } catch (e) {
+      toast("Could not delete: " + (e.message || e), 6000);
+    }
+  } else {
+    if (!confirm(`Stop using ${f.name} for this PDF?\n\nThe browser can't delete a file it found by address, so delete it in your file manager if you want it gone. Inkwell will not load or offer it again for this PDF.`)) return;
+    forgetXopp(true);
+    toast(`Inkwell will ignore ${f.name} for this PDF.`);
+  }
+}
+
+function forgetXopp(ignore) {
+  S.xoppHandle = null;
+  S.xoppFound = null;
+  S.xoppLoaded = false;
+  S.xoppIgnore = ignore;
+  P.idbGet("recent", S.fp).then((r) => r && P.idbPut("recent", S.fp, { ...r, xoppHandle: null, ignoreXopp: ignore })).catch(() => {});
+  if (isXo()) refreshFileMode();
+}
+
+async function openRecent(r) {
+  try {
+    if (r.handle) {
+      let perm = await r.handle.queryPermission?.({ mode: "read" });
+      if (perm !== "granted") perm = await r.handle.requestPermission?.({ mode: "read" });
+      if (perm === "granted") {
+        const f = await r.handle.getFile();
+        return loadPdf(new Uint8Array(await f.arrayBuffer()), f.name, { handle: r.handle });
+      }
+    }
+    if (r.url) return openUrl(r.url);
+    toast("Open the file again with Open — your notes come back automatically.", 5000);
+  } catch (e) {
+    toast("Could not reopen: " + (e.message || e), 5000);
+  }
+}
+
+async function showRecent() {
+  let list = [];
+  try { list = await P.idbAll("recent"); } catch { /* no IDB */ }
+  list.sort((a, b) => b.opened - a.opened);
+  list = list.slice(0, 8);
+  $("#recent-wrap").hidden = !list.length;
+  const ul = $("#recent");
+  ul.replaceChildren(...list.map((r) => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.className = "open";
+    b.textContent = r.name;
+    b.title = r.url || r.name;
+    b.onclick = () => openRecent(r);
+    const s = document.createElement("small");
+    s.textContent = new Date(r.opened).toLocaleDateString();
+    li.append(b, s);
+    return li;
+  }));
+}
+
+// ---------------------------------------------------------------- document
+function closeDoc() {
+  io?.disconnect();
+  tio?.disconnect();
+  S.task?.destroy();
+  Object.assign(S, { task: null, pdf: null, bytes: null, fp: null, vp1: [], pages: [], items: new Map(), undo: [], redo: [], texts: null, handle: null, url: null, xoppHandle: null, xoppLoaded: false, xoppFound: null, xoppIgnore: false });
+  S.find = { q: "", hits: [], idx: -1 };
+  S.sel = null;
+  pagesEl.replaceChildren();
+  thumbsEl.replaceChildren();
+  aiResetChat();
+}
+
+const NOTES_FILE = "inkwell-notes.json";
+
+/** Inkwell's own notes attached to the PDF by an Edge-style save, or null. */
+async function readFileNotes(pdf) {
+  const att = await pdf.getAttachments().catch(() => null);
+  if (!att) return null;
+  // pdf.js 6 returns a Map id -> {filename} and loads content on demand; older versions an object with content.
+  const list = att instanceof Map ? [...att.entries()] : Object.entries(att);
+  for (const [id, a] of list) {
+    if ((a?.filename || a?.rawFilename) !== NOTES_FILE) continue;
+    try {
+      const content = a.content || (await pdf.getAttachmentContent?.(id));
+      if (!content) continue;
+      const j = JSON.parse(new TextDecoder().decode(content));
+      if (j?.app === "Inkwell PDF" && j.pages) return j;
+    } catch { /* broken attachment: ignore */ }
+  }
+  return null;
+}
+
+function openDoc(bytes) {
+  const task = pdfjsLib.getDocument({
+    data: bytes.slice(),
+    cMapUrl: PDFJS + "cmaps/",
+    cMapPacked: true,
+    standardFontDataUrl: PDFJS + "standard_fonts/",
+    wasmUrl: PDFJS + "wasm/",
+    iccUrl: PDFJS + "iccs/",
+    isEvalSupported: false,
+    enableXfa: false,
+  });
+  task.onPassword = (update, reason) => {
+    const p = prompt(reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD ? "Wrong password. Try again:" : "This PDF is protected. Password:");
+    if (p === null) task.destroy(); else update(p);
+  };
+  return task;
+}
+
+async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
+  await flushSave();
+  closeDoc();
+  let task = openDoc(bytes);
+  let pdf = await task.promise;
+  // Ink saved into the file earlier: take the editable copy, show the PDF without our annotations.
+  const fileNotes = await readFileNotes(pdf);
+  if (fileNotes) {
+    try {
+      const W = await import("./export.js");
+      const r = await W.stripInkwell(bytes);
+      if (r.removed) { task.destroy(); bytes = r.bytes; task = openDoc(bytes); pdf = await task.promise; }
+    } catch (e) {
+      console.warn("could not separate saved ink", e);
+    }
+  }
+  S.task = task; S.pdf = pdf; S.bytes = bytes; S.name = name; S.handle = handle; S.url = url;
+  S.fp = pdf.fingerprints[0] || name;
+  S.file = { mode: "none", auto: S.file.auto, target: S.file.target, dirty: false, saving: false, pending: false, rewritable: undefined, fromFile: !!fileNotes };
+  const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)));
+  S.vp1 = pages.map((p) => p.getViewport({ scale: 1 }));
+
+  try {
+    let note = await P.idbGet("notes", S.fp);
+    if (fileNotes && (!note || (fileNotes.updated || 0) >= (note.updated || 0))) note = fileNotes;
+    if (note?.pages) for (const [k, v] of Object.entries(note.pages)) if (v?.length) S.items.set(+k, v);
+    const prev = await P.idbGet("recent", S.fp).catch(() => null);
+    S.xoppHandle = prev?.xoppHandle || null;
+    S.xoppIgnore = !!prev?.ignoreXopp;
+    await P.idbPut("recent", S.fp, { fp: S.fp, name, opened: Date.now(), pages: pdf.numPages, handle, url, xoppHandle: S.xoppHandle, ignoreXopp: S.xoppIgnore });
+  } catch (e) { console.warn("storage", e); }
+
+  document.title = `${name} – Inkwell PDF`;
+  $("#welcome").hidden = true;
+  $("#url-prompt").hidden = true;
+  for (const id of ["#btn-save", "#btn-more", "#btn-image", "#page-num", "#find-input"]) $(id).disabled = false;
+  $("#page-count").textContent = `/ ${pdf.numPages}`;
+  buildPages();
+  buildThumbs();
+  if (S.fit) S.scale = fitScale();
+  applyScale(S.scale, false);
+  updateUndoButtons();
+  viewer.scrollTop = 0;
+  onScroll();
+  aiResetChat();
+  await initFileSave();
+  if (!url) checkRememberedXopp();
+}
+
+function fitScale() {
+  const maxW = Math.max(...S.vp1.map((v) => v.width), 1);
+  const avail = viewer.clientWidth - 32 - 16;
+  return Math.max(0.25, Math.min(4, avail / maxW));
+}
+
+let io = null, tio = null;
+
+function buildPages() {
+  io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const i = +e.target.dataset.index;
+      S.pages[i].visible = e.isIntersecting;
+      if (e.isIntersecting) renderPage(i);
+    }
+    releaseFarPages();
+  }, { root: viewer, rootMargin: "800px 0px" });
+  S.pages = S.vp1.map((vp, i) => {
+    const el = document.createElement("div");
+    el.className = "page loading";
+    el.dataset.index = i;
+    const ink = document.createElement("canvas");
+    ink.className = "ink";
+    el.append(ink);
+    pagesEl.append(el);
+    io.observe(el);
+    attachInk(ink, i);
+    return { el, ink, pdfCanvas: null, textDiv: null, rendered: 0, rendering: 0, task: null, visible: false };
+  });
+}
+
+function releaseFarPages() {
+  const live = S.pages.filter((p) => p.rendered && !p.visible);
+  if (S.pages.filter((p) => p.rendered).length <= 12) return;
+  for (const p of live) {
+    p.task?.cancel();
+    p.pdfCanvas?.remove(); p.pdfCanvas = null;
+    p.textDiv?.remove(); p.textDiv = null;
+    p.ink.width = p.ink.height = 0;
+    p.rendered = 0; p.rendering = 0;
+    p.el.classList.add("loading");
+  }
+}
+
+async function renderPage(i) {
+  const st = S.pages[i];
+  const scale = S.scale;
+  if (!st || st.rendered === scale || st.rendering === scale) return;
+  st.rendering = scale;
+  st.task?.cancel();
+  try {
+    const page = await S.pdf.getPage(i + 1);
+    const vp = page.getViewport({ scale });
+    const r = dpr();
+    const canvas = document.createElement("canvas");
+    canvas.className = "pdf";
+    canvas.width = Math.floor(vp.width * r);
+    canvas.height = Math.floor(vp.height * r);
+    const task = page.render({ canvasContext: canvas.getContext("2d"), viewport: vp, transform: r !== 1 ? [r, 0, 0, r, 0, 0] : null });
+    st.task = task;
+    await task.promise;
+    if (S.scale !== scale || S.pages[i] !== st) return;
+    st.pdfCanvas?.remove();
+    st.el.prepend(canvas);
+    st.pdfCanvas = canvas;
+    const div = document.createElement("div");
+    div.className = "textLayer";
+    const tl = new pdfjsLib.TextLayer({ textContentSource: page.streamTextContent(), container: div, viewport: vp });
+    await tl.render();
+    if (S.scale !== scale || S.pages[i] !== st) return;
+    const end = document.createElement("div");
+    end.className = "endOfContent";
+    div.append(end);
+    st.textDiv?.remove();
+    st.pdfCanvas.after(div);
+    st.textDiv = div;
+    st.rendered = scale;
+    st.el.classList.remove("loading");
+    sizeInk(i);
+    drawInk(i);
+    markFindHits(i);
+    st.onRendered?.();
+    st.onRendered = null;
+  } catch (e) {
+    if (e?.name !== "RenderingCancelledException") console.error("render", i, e);
+  } finally {
+    if (st.rendering === scale) st.rendering = 0;
+  }
+}
+
+function applyScale(scale, keepPosition = true) {
+  const before = keepPosition ? anchorPoint() : null;
+  S.scale = scale;
+  S.pages.forEach((st, i) => {
+    const vp = S.vp1[i];
+    st.el.style.width = `${Math.floor(vp.width * scale)}px`;
+    st.el.style.height = `${Math.floor(vp.height * scale)}px`;
+    st.el.style.setProperty("--scale-factor", scale);
+    if (st.rendered) { sizeInk(i); drawInk(i); }
+  });
+  const zs = $("#zoom");
+  const match = [...zs.options].find((o) => +o.value && Math.abs(+o.value - scale) < 0.001);
+  if (S.fit) zs.value = "fit";
+  else if (match) zs.value = match.value;
+  else { const c = zs.querySelector('[value="custom"]'); c.textContent = Math.round(scale * 100) + "%"; zs.value = "custom"; }
+  if (before) restoreAnchor(before);
+  S.pages.forEach((st, i) => { if (st.visible) renderPage(i); });
+  setSetting("zoom", S.fit ? "fit" : scale);
+}
+
+function anchorPoint() {
+  const st = S.pages[S.cur];
+  if (!st) return null;
+  const top = st.el.offsetTop;
+  return { i: S.cur, frac: (viewer.scrollTop - top) / st.el.offsetHeight, x: viewer.scrollLeft / Math.max(1, pagesEl.scrollWidth) };
+}
+function restoreAnchor(a) {
+  const st = S.pages[a.i];
+  viewer.scrollTop = st.el.offsetTop + a.frac * st.el.offsetHeight;
+  viewer.scrollLeft = a.x * pagesEl.scrollWidth;
+}
+
+function zoomBy(f) {
+  S.fit = false;
+  applyScale(Math.max(0.25, Math.min(5, Math.round(S.scale * f * 100) / 100)));
+}
+
+function goToPage(n, { quote = "", flash = true } = {}) {
+  const i = Math.max(0, Math.min(S.pages.length - 1, n - 1));
+  const st = S.pages[i];
+  if (!st) return;
+  viewer.scrollTo({ top: st.el.offsetTop - 12, behavior: "auto" });
+  if (flash) { st.el.classList.remove("flash"); void st.el.offsetWidth; st.el.classList.add("flash"); }
+  if (quote) {
+    const doFlash = () => flashQuote(i, quote);
+    if (st.rendered === S.scale && st.textDiv) doFlash();
+    else st.onRendered = doFlash;
+  }
+}
+
+function norm(s) { return s.toLowerCase().replace(/\s+/g, " ").trim(); }
+
+function flashQuote(i, quote) {
+  const st = S.pages[i];
+  if (!st.textDiv) return;
+  const spans = $$("span", st.textDiv).filter((s) => !s.children.length);
+  const q = norm(quote);
+  const words = q.split(" ");
+  // Try the longest prefix of the quote that a span contains (spans hold lines or parts of lines).
+  let found = [];
+  for (let k = Math.min(words.length, 6); k >= 2 && !found.length; k--) {
+    const needle = words.slice(0, k).join(" ");
+    found = spans.filter((s) => norm(s.textContent).includes(needle));
+  }
+  if (!found.length) found = spans.filter((s) => { const t = norm(s.textContent); return t.length > 8 && q.includes(t); });
+  if (!found.length) return;
+  found.slice(0, 6).forEach((s) => s.classList.add("flash"));
+  found[0].scrollIntoView({ block: "center" });
+  setTimeout(() => found.forEach((s) => s.classList.remove("flash")), 2600);
+}
+
+// current page tracking
+let scrollRaf = 0;
+function onScroll() {
+  if (scrollRaf) return;
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0;
+    if (!S.pages.length) return;
+    const mid = viewer.scrollTop + viewer.clientHeight * 0.35;
+    let cur = 0;
+    for (let i = 0; i < S.pages.length; i++) {
+      if (S.pages[i].el.offsetTop <= mid) cur = i; else break;
+    }
+    if (cur !== S.cur || $("#page-num").value !== String(cur + 1)) {
+      S.cur = cur;
+      $("#page-num").value = cur + 1;
+      $$(".thumb.current").forEach((t) => t.classList.remove("current"));
+      const t = thumbsEl.children[cur];
+      if (t) {
+        t.classList.add("current");
+        const r = t.getBoundingClientRect(), pr = thumbsEl.getBoundingClientRect();
+        if (r.top < pr.top || r.bottom > pr.bottom) t.scrollIntoView({ block: "nearest" });
+      }
+    }
+  });
+}
+
+// ---------------------------------------------------------------- thumbnails
+const THUMB_W = 120;
+function buildThumbs() {
+  tio = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) renderThumb(+e.target.dataset.index);
+  }, { root: thumbsEl, rootMargin: "300px 0px" });
+  S.vp1.forEach((vp, i) => {
+    const b = document.createElement("button");
+    b.className = "thumb";
+    b.dataset.index = i;
+    b.title = `Page ${i + 1}`;
+    const c = document.createElement("canvas");
+    const h = Math.round((THUMB_W * vp.height) / vp.width);
+    c.style.width = THUMB_W + "px";
+    c.style.height = h + "px";
+    b.append(c, document.createTextNode(String(i + 1)));
+    b.onclick = () => goToPage(i + 1, { flash: false });
+    thumbsEl.append(b);
+    tio.observe(b);
+  });
+}
+
+async function renderThumb(i) {
+  const b = thumbsEl.children[i];
+  if (!b || b.dataset.done) return;
+  b.dataset.done = "1";
+  const c = b.querySelector("canvas");
+  const page = await S.pdf.getPage(i + 1);
+  const scale = (THUMB_W / S.vp1[i].width) * dpr();
+  const vp = page.getViewport({ scale });
+  c.width = Math.floor(vp.width);
+  c.height = Math.floor(vp.height);
+  await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise.catch(() => {});
+  b._base = await createImageBitmap(c).catch(() => null);
+  drawThumbInk(i);
+}
+
+function drawThumbInk(i) {
+  const b = thumbsEl.children[i];
+  if (!b?._base) return;
+  const c = b.querySelector("canvas");
+  const ctx = c.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(b._base, 0, 0);
+  const s = c.width / S.vp1[i].width;
+  ctx.setTransform(s, 0, 0, s, 0, 0);
+  for (const it of S.items.get(i) || []) drawItem(ctx, it);
+}
+const thumbDirty = new Set();
+const flushThumbs = debounce(() => { thumbDirty.forEach(drawThumbInk); thumbDirty.clear(); }, 400);
+function refreshThumbInk(i) {
+  if (i === undefined) S.pages.forEach((_, k) => thumbDirty.add(k)); else thumbDirty.add(i);
+  flushThumbs();
+}
+
+// ---------------------------------------------------------------- ink
+function sizeInk(i) {
+  const st = S.pages[i];
+  const vp = S.vp1[i];
+  const w = Math.floor(vp.width * S.scale * dpr()), h = Math.floor(vp.height * S.scale * dpr());
+  if (st.ink.width !== w || st.ink.height !== h) { st.ink.width = w; st.ink.height = h; }
+}
+
+function inkCtx(i) {
+  const c = S.pages[i].ink.getContext("2d");
+  const k = S.scale * dpr();
+  c.setTransform(k, 0, 0, k, 0, 0);
+  return c;
+}
+
+function drawInk(i, extra = null) {
+  const st = S.pages[i];
+  if (!st || !st.ink.width) return;
+  const ctx = st.ink.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, st.ink.width, st.ink.height);
+  const k = S.scale * dpr();
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  for (const it of S.items.get(i) || []) if (!it._editing) drawItem(ctx, it);
+  if (extra) drawItem(ctx, extra);
+  if (S.sel?.page === i) drawSelection(ctx, S.sel.item);
+}
+
+const HANDLE = 9; // CSS px
+function drawSelection(ctx, it) {
+  const [x0, y0, x1, y1] = itemBounds(it);
+  const px = 1 / S.scale;
+  ctx.save();
+  ctx.lineWidth = 1.2 * px;
+  ctx.strokeStyle = "#2f5fd0";
+  ctx.setLineDash([5 * px, 3 * px]);
+  ctx.strokeRect(x0 - 2 * px, y0 - 2 * px, x1 - x0 + 4 * px, y1 - y0 + 4 * px);
+  if (it.type === "image") {
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#fff";
+    const h = HANDLE * px;
+    ctx.fillRect(x1 - h / 2, y1 - h / 2, h, h);
+    ctx.strokeRect(x1 - h / 2, y1 - h / 2, h, h);
+  }
+  ctx.restore();
+}
+
+function onHandle(it, x, y) {
+  if (it.type !== "image") return false;
+  const r = HANDLE / S.scale;
+  return Math.abs(x - (it.x + it.w)) <= r && Math.abs(y - (it.y + it.h)) <= r;
+}
+
+function topItemAt(i, x, y) {
+  const list = S.items.get(i) || [];
+  for (let k = list.length - 1; k >= 0; k--) if (hitItem(list[k], x, y, 6 / S.scale)) return list[k];
+  return null;
+}
+
+function select(page, item) {
+  const old = S.sel;
+  S.sel = item ? { page, item } : null;
+  if (old && old.page !== page) drawInk(old.page);
+  if (page != null) drawInk(page);
+}
+
+function pdfPoint(canvas, e) {
+  const r = canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) / S.scale, (e.clientY - r.top) / S.scale];
+}
+
+function capture(el, e) {
+  try { el.setPointerCapture(e.pointerId); } catch { /* synthetic or finished pointer */ }
+}
+
+function attachInk(canvas, i) {
+  let stroke = null, erasing = null, raf = 0, base = null, panning = null, moving = null;
+
+  const frame = () => {
+    raf = 0;
+    if (!stroke) return;
+    const st = S.pages[i];
+    const ctx = st.ink.getContext("2d");
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, st.ink.width, st.ink.height);
+    if (base) ctx.drawImage(base, 0, 0);
+    const k = S.scale * dpr();
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    drawItem(ctx, stroke);
+  };
+
+  const addPoint = (e) => {
+    const [x, y] = pdfPoint(canvas, e);
+    stroke.pts.push(x, y);
+    if (stroke.pr) stroke.pr.push(pressureWidth(stroke.width, e.pressure));
+  };
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (e.pointerType === "pen") S.penSeen = true;
+    // With a stylus around, fingers scroll instead of drawing.
+    if (e.pointerType === "touch" && S.penSeen) {
+      panning = { x: e.clientX, y: e.clientY, sl: viewer.scrollLeft, st: viewer.scrollTop };
+      capture(canvas, e);
+      return;
+    }
+    hideSelbar();
+    // Drawing never keeps focus in a text box, so tool shortcut keys keep working.
+    if (document.activeElement?.matches?.("input, textarea")) document.activeElement.blur();
+    const tool = S.tool;
+    if (tool === "text") { e.preventDefault(); startText(i, e); return; }
+    if (tool === "move") {
+      e.preventDefault();
+      const [x, y] = pdfPoint(canvas, e);
+      const cur = S.sel?.page === i ? S.sel.item : null;
+      const resize = cur && onHandle(cur, x, y);
+      const it = resize ? cur : topItemAt(i, x, y);
+      select(i, it);
+      if (it) {
+        capture(canvas, e);
+        moving = { it, x0: x, y0: y, lx: x, ly: y, resize, before: geometry(it), ratio: it.type === "image" ? it.h / it.w : 1 };
+      }
+      return;
+    }
+    capture(canvas, e);
+    e.preventDefault();
+    if (tool === "pen" || tool === "highlighter") {
+      const w = WIDTHS[tool][S.widthIdx[tool]];
+      const c = hexToRgb(S.color[tool]);
+      stroke = {
+        type: "stroke", tool, color: [...c, tool === "highlighter" ? HL_ALPHA : 1], width: w,
+        pts: [], pr: tool === "pen" && e.pointerType === "pen" ? [] : null,
+      };
+      base = document.createElement("canvas");
+      base.width = canvas.width; base.height = canvas.height;
+      base.getContext("2d").drawImage(canvas, 0, 0);
+      addPoint(e);
+      frame();
+    } else if (tool === "eraser") {
+      erasing = { t: "remove", page: i, list: [] };
+      eraseAt(i, e, erasing);
+    }
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (panning) {
+      viewer.scrollLeft = panning.sl - (e.clientX - panning.x);
+      viewer.scrollTop = panning.st - (e.clientY - panning.y);
+      return;
+    }
+    if (S.tool === "move") {
+      const [x, y] = pdfPoint(canvas, e);
+      if (moving) {
+        const it = moving.it;
+        if (moving.resize) {
+          const w = Math.max(8, x - it.x);
+          it.w = w;
+          it.h = e.shiftKey ? Math.max(8, y - it.y) : w * moving.ratio;
+        } else {
+          translateItem(it, x - moving.lx, y - moving.ly);
+          moving.lx = x; moving.ly = y;
+        }
+        if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawInk(i); });
+      } else {
+        const cur = S.sel?.page === i ? S.sel.item : null;
+        canvas.classList.toggle("over-handle", !!(cur && onHandle(cur, x, y)));
+        canvas.classList.toggle("over-item", !canvas.classList.contains("over-handle") && !!topItemAt(i, x, y));
+      }
+      return;
+    }
+    if (stroke) {
+      const co = e.getCoalescedEvents?.();
+      for (const ev of co?.length ? co : [e]) addPoint(ev);
+      if (!raf) raf = requestAnimationFrame(frame);
+    } else if (erasing) {
+      eraseAt(i, e, erasing);
+    }
+  });
+
+  const end = () => {
+    panning = null;
+    if (moving) {
+      const after = geometry(moving.it);
+      if (JSON.stringify(after) !== JSON.stringify(moving.before)) pushOp({ t: "edit", page: i, item: moving.it, before: moving.before, after });
+      moving = null;
+      drawInk(i);
+    }
+    if (stroke) {
+      cancelAnimationFrame(raf); raf = 0;
+      const s = simplify(stroke.pts, stroke.pr, 0.25 / Math.max(0.5, S.scale));
+      stroke.pts = s.pts; stroke.pr = s.pr;
+      itemsOf(i).push(stroke);
+      pushOp({ t: "add", page: i, item: stroke });
+      stroke = null; base = null;
+      drawInk(i);
+    }
+    if (erasing) {
+      if (erasing.list.length) pushOp(erasing);
+      erasing = null;
+    }
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("lostpointercapture", end);
+}
+
+function eraseAt(i, e, op) {
+  const [x, y] = pdfPoint(S.pages[i].ink, e);
+  const r = WIDTHS.eraser[S.widthIdx.eraser];
+  const list = itemsOf(i);
+  let changed = false;
+  for (let k = list.length - 1; k >= 0; k--) {
+    if (hitItem(list[k], x, y, r)) {
+      op.list.push([k, list[k]]);
+      list.splice(k, 1);
+      changed = true;
+    }
+  }
+  if (changed) drawInk(i);
+}
+
+// text tool
+function startText(i, e) {
+  const [x, y] = pdfPoint(S.pages[i].ink, e);
+  const list = itemsOf(i);
+  const hit = [...list].reverse().find((it) => it.type === "text" && hitItem(it, x, y, 2));
+  if (hit) editText(i, hit);
+  else {
+    const size = WIDTHS.text[S.widthIdx.text];
+    editText(i, { type: "text", text: "", x, y: y - size * 0.6, size, font: "Sans", color: [...hexToRgb(S.color.text), 1] }, true);
+  }
+}
+
+function editText(i, item, isNew = false) {
+  const st = S.pages[i];
+  const ta = document.createElement("textarea");
+  ta.className = "text-edit";
+  ta.value = item.text;
+  const before = { text: item.text };
+  item._editing = true;
+  drawInk(i);
+  const layout = () => {
+    ta.style.left = item.x * S.scale + "px";
+    ta.style.top = item.y * S.scale + "px";
+    ta.style.font = `${item.size * S.scale}px ${FONT_STACK}`;
+    ta.style.color = rgba(item.color);
+    ta.style.height = "auto";
+    ta.style.width = "auto";
+    ta.rows = Math.max(1, ta.value.split("\n").length);
+    ta.style.width = Math.max(60, ta.scrollWidth + 8) + "px";
+  };
+  ta.addEventListener("input", layout);
+  let done = false;
+  const commit = () => {
+    if (done) return;
+    done = true;
+    delete item._editing;
+    const text = ta.value.replace(/\s+$/, "");
+    ta.remove();
+    const list = itemsOf(i);
+    if (isNew) {
+      if (text) { item.text = text; list.push(item); pushOp({ t: "add", page: i, item }); }
+    } else if (!text) {
+      const k = list.indexOf(item);
+      if (k >= 0) { list.splice(k, 1); pushOp({ t: "remove", page: i, list: [[k, item]] }); }
+    } else if (text !== before.text) {
+      item.text = text;
+      pushOp({ t: "edit", page: i, item, before, after: { text } });
+    }
+    drawInk(i);
+  };
+  ta.addEventListener("blur", commit);
+  ta.addEventListener("keydown", (ev) => {
+    ev.stopPropagation();
+    if (ev.key === "Escape" || (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey))) { ev.preventDefault(); ta.blur(); }
+  });
+  st.el.append(ta);
+  layout();
+  setTimeout(() => ta.focus(), 0);
+}
+
+// images
+const MAX_IMG = 1600; // px; bigger pastes are scaled down before storing
+
+function blobToPngDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, MAX_IMG / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.naturalWidth * k));
+      c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve({ src: c.toDataURL("image/png"), w: c.width, h: c.height });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Not a readable image")); };
+    img.src = url;
+  });
+}
+
+/** Put an image on the page in view (or at a point), selected, with the Move tool on. */
+async function insertImage(blob, at = null) {
+  if (!S.pdf) { toast("Open a PDF first."); return; }
+  try {
+    const { src, w, h } = await blobToPngDataUrl(blob);
+    const i = at ? at.page : S.cur;
+    const vp = S.vp1[i];
+    // Natural size at 96 dpi, capped to 60% of the page width.
+    let iw = w * 0.75, ih = h * 0.75;
+    const k = Math.min(1, (vp.width * 0.6) / iw, (vp.height * 0.6) / ih);
+    iw *= k; ih *= k;
+    let x, y;
+    if (at) { x = at.x - iw / 2; y = at.y - ih / 2; }
+    else {
+      const st = S.pages[i];
+      const top = Math.max(0, (viewer.scrollTop - st.el.offsetTop) / S.scale);
+      const visH = viewer.clientHeight / S.scale;
+      x = (vp.width - iw) / 2;
+      y = top + Math.max(0, (Math.min(visH, vp.height - top) - ih) / 2);
+    }
+    x = Math.max(0, Math.min(vp.width - iw, x));
+    y = Math.max(0, Math.min(vp.height - ih, y));
+    const item = { type: "image", src, x, y, w: iw, h: ih };
+    itemsOf(i).push(item);
+    pushOp({ t: "add", page: i, item });
+    setTool("move");
+    select(i, item);
+    toast("Image added — drag to move, drag the corner to resize, Delete removes it.");
+  } catch (e) {
+    toast("Could not add the image: " + (e.message || e), 5000);
+  }
+}
+
+function deleteSelection() {
+  if (!S.sel) return;
+  const { page, item } = S.sel;
+  const list = itemsOf(page);
+  const k = list.indexOf(item);
+  S.sel = null;
+  if (k >= 0) { list.splice(k, 1); pushOp({ t: "remove", page, list: [[k, item]] }); }
+  drawInk(page);
+}
+
+// ---------------------------------------------------------------- Edge-style save into the PDF file
+// The PDF on disk gets standard annotations (seen by Edge, Acrobat, Okular…) plus
+// an attached editable copy; the browser copy in IndexedDB stays as a backup.
+
+async function writePermission(h, ask) {
+  try {
+    const opts = { mode: "readwrite" };
+    if ((await h.queryPermission?.(opts)) === "granted") return true;
+    return ask ? (await h.requestPermission?.(opts)) === "granted" : false;
+  } catch { return false; }
+}
+
+const isXo = () => S.file.target === "xopp";
+const targetHandle = () => (isXo() ? S.xoppHandle : S.handle);
+
+async function initFileSave() {
+  S.file.auto = await P.getSetting("file.autosave", true);
+  S.file.target = await P.getSetting("file.target", "pdf");
+  await refreshFileMode();
+}
+
+async function refreshFileMode() {
+  const h = targetHandle();
+  S.file.mode = h && (await writePermission(h, false)) ? "on" : "ask";
+  const fromTarget = isXo() ? S.xoppLoaded : S.file.fromFile;
+  if (S.file.dirty) fileChanged();
+  else setFileState(fromTarget ? (S.file.mode === "on" ? "saved" : "infile") : "idle");
+}
+
+function setXoppHandle(h) {
+  S.xoppHandle = h;
+  S.xoppLoaded = true;
+  S.xoppIgnore = false;
+  S.xoppFound = { name: h.name, handle: h };
+  P.idbGet("recent", S.fp).then((r) => r && P.idbPut("recent", S.fp, { ...r, xoppHandle: h, ignoreXopp: false })).catch(() => {});
+  if (isXo() && S.file.mode !== "on") refreshFileMode();
+}
+
+async function setTarget(t) {
+  S.file.target = t;
+  P.setSetting("file.target", t);
+  if (S.pdf) await refreshFileMode();
+  toast(t === "xopp" ? "Ink will be saved into a .xopp file next to the PDF (like Xournal++). The PDF is not changed." : "Ink will be saved into the PDF itself (like Edge).", 4500);
+}
+
+function setFileState(state, msg = "") {
+  const b = $("#file-state");
+  b.className = "file-state";
+  b.hidden = false;
+  b.onclick = null;
+  b.title = "";
+  if (state === "idle") { b.hidden = true; return; }
+  if (state === "ask") {
+    b.classList.add("ask");
+    const then = S.file.auto ? ", then keep saving it automatically" : "";
+    if (isXo()) {
+      b.textContent = S.xoppHandle ? "Save to .xopp" : "Save .xopp…";
+      b.title = `Write your ink into ${S.xoppHandle ? S.xoppHandle.name : "a .xopp file"}${then} (Ctrl+S)`;
+    } else {
+      b.textContent = S.handle ? "Save to PDF" : "Save PDF…";
+      b.title = S.handle ? `Write your ink into ${S.name}${then} (Ctrl+S)` : `Save a copy of this PDF with your ink${then} (Ctrl+S)`;
+    }
+    b.onclick = () => saveToFile(true);
+  } else if (state === "dirty") {
+    b.classList.add("ask");
+    b.textContent = "Save";
+    b.title = `Unsaved changes. Save them into ${targetHandle()?.name || S.name} (Ctrl+S). Autosave is off.`;
+    b.onclick = () => saveToFile(true);
+  } else if (state === "infile") {
+    b.textContent = isXo() ? "Ink from .xopp" : "Ink from file";
+    b.title = isXo() ? "Ink was loaded from a .xopp file. Changes are kept in the browser until you save (Ctrl+S)." : "This PDF has ink saved by Inkwell. Changes are kept in the browser until you click Save to PDF.";
+    b.onclick = () => saveToFile(true);
+  } else if (state === "saving") {
+    b.textContent = "Saving…";
+  } else if (state === "saved") {
+    b.classList.add("ok");
+    b.textContent = isXo() ? "Saved to .xopp" : "Saved to file";
+    b.title = `Ink is saved in ${targetHandle()?.name || S.name}` + (S.file.auto ? ". Autosave is on." : ". Autosave is off: press Ctrl+S to save.");
+  } else if (state === "blocked") {
+    b.textContent = "Ink kept in browser";
+    b.title = "This PDF is encrypted, so Inkwell can't write into it. Your ink is kept in the browser; use Export for a copy.";
+  } else if (state === "error") {
+    b.classList.add("error");
+    b.textContent = "Save failed — retry";
+    b.title = msg;
+    b.onclick = () => saveToFile(true);
+  }
+}
+
+const fileSaveSoon = debounce(() => saveToFile(false), 1500);
+
+function fileChanged() {
+  S.file.dirty = true;
+  if (S.file.mode === "on" && S.file.auto) { setFileState("saving"); fileSaveSoon(); }
+  else if (S.file.mode === "on") setFileState("dirty");
+  else if (S.file.mode === "ask") setFileState("ask");
+}
+
+function setAutosave(on) {
+  S.file.auto = on;
+  P.setSetting("file.autosave", on);
+  toast(on ? "Autosave on: changes are written into the PDF as you work." : "Autosave off: press Ctrl+S to save into the PDF.");
+  if (!S.pdf) return;
+  if (S.file.mode === "on" && S.file.dirty) {
+    if (on) saveToFile(false);
+    else setFileState("dirty");
+  } else if (S.file.mode === "ask" && S.file.dirty) setFileState("ask");
+}
+
+/** Ask where to save; returns false if the user cancelled. */
+async function pickSaveHandle() {
+  try {
+    if (isXo()) {
+      const h = await showSaveFilePicker({
+        suggestedName: S.name.replace(/\.pdf$/i, "") + ".xopp",
+        startIn: S.xoppHandle || S.handle || "documents",
+        types: [{ description: "Xournal++ notes", accept: { "application/octet-stream": [".xopp"] } }],
+      });
+      setXoppHandle(h);
+      S.file.mode = "on";
+      return true;
+    }
+    const h = await showSaveFilePicker({ suggestedName: S.name, startIn: S.handle || "documents", types: [{ description: "PDF", accept: { "application/pdf": [".pdf"] } }] });
+    S.handle = h;
+    S.name = h.name;
+    document.title = `${S.name} – Inkwell PDF`;
+    S.file.mode = "on";
+    P.idbPut("recent", S.fp, { fp: S.fp, name: S.name, opened: Date.now(), pages: S.pdf.numPages, handle: h, url: null }).catch(() => {});
+    return true;
+  } catch (e) {
+    if (e.name !== "AbortError") setFileState("error", e.message);
+    return false;
+  }
+}
+
+async function saveAs() {
+  if (!S.pdf) return;
+  if (!window.showSaveFilePicker) return saveToFile(true);
+  if (S.file.saving) { toast("Still saving, try again in a moment."); return; }
+  if (await pickSaveHandle()) saveToFile(true);
+}
+
+/** userAction: called from a click/shortcut, so we may show pickers and permission prompts. */
+async function saveToFile(userAction) {
+  if (!S.pdf) return;
+  if (S.file.mode === "blocked" && !isXo()) return;
+  if (!userAction && !S.file.auto) return;
+  if (S.file.saving) { S.file.pending = true; return; }
+  const doc = S.pdf;
+  if (S.file.mode !== "on") {
+    if (!userAction) return;
+    const h = targetHandle();
+    if (h && (await writePermission(h, true))) {
+      S.file.mode = "on";
+    } else if (!h && window.showSaveFilePicker) {
+      if (!(await pickSaveHandle())) return;
+    } else if (!h) {
+      // No file access API: hand over a copy instead.
+      if (isXo()) return saveXopp();
+      const W = await import("./export.js");
+      download(await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform)), S.name, "application/pdf");
+      return;
+    } else {
+      toast("Permission to write the file was not given. Your ink stays in the browser.", 5000);
+      return;
+    }
+  }
+  S.file.saving = true;
+  setFileState("saving");
+  try {
+    const xo = isXo();
+    const h = targetHandle();
+    let out;
+    if (xo) {
+      S.file.dirty = false;
+      out = await buildXopp(S.name, xoppPages());
+    } else {
+      const W = await import("./export.js");
+      if (S.file.rewritable === undefined) S.file.rewritable = await W.canRewrite(S.bytes);
+      if (!S.file.rewritable) { S.file.mode = "blocked"; setFileState("blocked"); return; }
+      S.file.dirty = false;
+      out = await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform));
+    }
+    if (S.pdf !== doc || targetHandle() !== h) { S.file.dirty = true; return; }
+    const w = await h.createWritable();
+    await w.write(out);
+    await w.close();
+    setFileState("saved");
+  } catch (e) {
+    console.error("save to file", e);
+    S.file.dirty = true;
+    if (S.pdf === doc) setFileState("error", e.message || String(e));
+  } finally {
+    S.file.saving = false;
+    if (S.file.pending && S.pdf === doc) { S.file.pending = false; saveToFile(true); }
+    else if (S.pdf === doc && S.file.dirty && S.file.mode === "on" && !S.file.auto) setFileState("dirty");
+  }
+}
+
+// ---------------------------------------------------------------- undo / redo / save
+function pushOp(op) {
+  S.undo.push(op);
+  if (S.undo.length > 300) S.undo.shift();
+  S.redo = [];
+  updateUndoButtons();
+  touched(op);
+}
+
+function touched(op) {
+  if (S.sel && !(S.items.get(S.sel.page) || []).includes(S.sel.item)) S.sel = null;
+  const pages = op.t === "multi" ? op.ops.map((o) => o.page) : [op.page];
+  new Set(pages).forEach((p) => { drawInk(p); refreshThumbInk(p); });
+  markDirty();
+}
+
+function applyOp(op, reverse) {
+  if (op.t === "multi") {
+    (reverse ? [...op.ops].reverse() : op.ops).forEach((o) => applyOp(o, reverse));
+    return;
+  }
+  const list = itemsOf(op.page);
+  if (op.t === "add") {
+    if (reverse) { const k = list.indexOf(op.item); if (k >= 0) list.splice(k, 1); }
+    else list.push(op.item);
+  } else if (op.t === "remove") {
+    if (reverse) for (let j = op.list.length - 1; j >= 0; j--) list.splice(op.list[j][0], 0, op.list[j][1]);
+    else for (const [k] of op.list) list.splice(k, 1);
+  } else if (op.t === "edit") {
+    for (const [k, v] of Object.entries(reverse ? op.before : op.after)) op.item[k] = Array.isArray(v) ? v.slice() : v;
+  }
+}
+
+function undo() {
+  const op = S.undo.pop();
+  if (!op) return;
+  applyOp(op, true);
+  S.redo.push(op);
+  updateUndoButtons();
+  touched(op);
+}
+function redo() {
+  const op = S.redo.pop();
+  if (!op) return;
+  applyOp(op, false);
+  S.undo.push(op);
+  updateUndoButtons();
+  touched(op);
+}
+function updateUndoButtons() {
+  $("#btn-undo").disabled = !S.undo.length;
+  $("#btn-redo").disabled = !S.redo.length;
+}
+
+const cleanItem = (it) => { const { _editing, ...rest } = it; return rest; };
+
+async function flushSave() {
+  if (!S.dirty || !S.fp) return;
+  S.dirty = false;
+  const pages = {};
+  for (const [k, v] of S.items) if (v.length) pages[k] = v.map(cleanItem);
+  try {
+    await P.idbPut("notes", S.fp, { name: S.name, updated: Date.now(), pages });
+  } catch (e) {
+    S.dirty = true;
+    console.error("autosave failed", e);
+    toast("Autosave failed: " + (e.message || e), 5000);
+  }
+}
+const saveSoon = debounce(flushSave, 700);
+function markDirty() { S.dirty = true; saveSoon(); fileChanged(); }
+
+function xoppPages() {
+  return S.vp1.map((vp, i) => ({ width: vp.width, height: vp.height, pdfPage: i, items: (S.items.get(i) || []).map(cleanItem) }));
+}
+
+async function importXopp() {
+  if (!S.pdf) return;
+  let entry = null;
+  if (window.showOpenFilePicker) {
+    try {
+      const [h] = await showOpenFilePicker({ types: [{ description: "Xournal++ notes", accept: { "application/octet-stream": [".xopp"] } }] });
+      entry = { file: await h.getFile(), handle: h };
+    } catch (e) { if (e.name === "AbortError") return; }
+  }
+  if (!entry) {
+    entry = await new Promise((resolve) => {
+      const inp = $("#file-input");
+      inp.value = "";
+      inp.onchange = () => resolve(inp.files[0] ? { file: inp.files[0], handle: null } : null);
+      inp.click();
+    });
+    if (!entry || !/\.xopp$/i.test(entry.file.name)) return entry && toast("Pick a .xopp file.");
+  }
+  try {
+    const x = await parseXopp(new Uint8Array(await entry.file.arrayBuffer()));
+    if (x.pdfName && x.pdfName !== S.name) toast(`Note: ${entry.file.name} was made for “${x.pdfName}”.`, 5000);
+    applyXopp(x);
+    if (entry.handle) setXoppHandle(entry.handle);
+    else S.xoppLoaded = true;
+  } catch (e) {
+    toast("Could not import: " + (e.message || e), 6000);
+  }
+}
+
+async function saveXopp() {
+  if (!S.pdf) return;
+  const bytes = await buildXopp(S.name, xoppPages());
+  const name = await saveBytes(bytes, S.name.replace(/\.pdf$/i, "") + ".xopp", "application/octet-stream", "xopp");
+  if (name) toast(`Saved ${name}. Xournal++ opens it next to ${S.name}.`, 4500);
+}
+
+async function exportPdf() {
+  if (!S.pdf) return;
+  toast("Exporting…", 60000);
+  try {
+    const { exportFlattened } = await import("./export.js");
+    const out = await exportFlattened(S.bytes, S.items, S.vp1.map((v) => v.transform));
+    $("#toast").hidden = true;
+    const name = await saveBytes(out, S.name.replace(/\.pdf$/i, "") + " (annotated).pdf", "application/pdf", "pdf");
+    if (name) toast(`Exported ${name}`);
+  } catch (e) {
+    console.error(e);
+    toast("Export failed: " + (e.message || e), 7000);
+  }
+}
+
+// ---------------------------------------------------------------- find
+async function pageTexts() {
+  if (S.texts) return S.texts;
+  const pdf = S.pdf;
+  const out = new Array(pdf.numPages);
+  for (let i = 0; i < pdf.numPages; i++) {
+    const page = await pdf.getPage(i + 1);
+    const tc = await page.getTextContent();
+    out[i] = tc.items.map((it) => (it.str || "") + (it.hasEOL ? "\n" : "")).join("").replace(/[ \t]+\n/g, "\n");
+    if (S.pdf !== pdf) throw new Error("Document changed");
+  }
+  S.texts = out;
+  return out;
+}
+
+async function runFind(q) {
+  q = q.trim();
+  S.find = { q, hits: [], idx: -1 };
+  $$(".textLayer span.hit").forEach((s) => s.classList.remove("hit", "cur"));
+  if (!q || !S.pdf) { $("#find-count").textContent = ""; return; }
+  const texts = await pageTexts();
+  const nq = q.toLowerCase();
+  texts.forEach((t, page) => {
+    const low = t.toLowerCase().replace(/\s+/g, " ");
+    let k = low.indexOf(nq), n = 0;
+    while (k >= 0) { S.find.hits.push({ page, n: n++ }); k = low.indexOf(nq, k + nq.length); }
+  });
+  S.pages.forEach((_, i) => markFindHits(i));
+  if (!S.find.hits.length) { $("#find-count").textContent = "0"; return; }
+  const after = S.find.hits.findIndex((h) => h.page >= S.cur);
+  stepFind(0, after < 0 ? 0 : after);
+}
+
+function markFindHits(i) {
+  const st = S.pages[i];
+  if (!st?.textDiv) return;
+  $$("span.hit", st.textDiv).forEach((s) => s.classList.remove("hit", "cur"));
+  const q = S.find.q.toLowerCase();
+  if (!q || !S.find.hits.some((h) => h.page === i)) return;
+  const spans = $$("span", st.textDiv).filter((s) => !s.children.length && s.textContent.toLowerCase().includes(q));
+  spans.forEach((s) => s.classList.add("hit"));
+  const cur = S.find.hits[S.find.idx];
+  if (cur && cur.page === i) {
+    const s = spans[Math.min(cur.n, spans.length - 1)];
+    if (s) { s.classList.add("cur"); s.scrollIntoView({ block: "center" }); }
+  }
+}
+
+function stepFind(d, absolute = null) {
+  const h = S.find.hits;
+  if (!h.length) return;
+  S.find.idx = absolute ?? (S.find.idx + d + h.length) % h.length;
+  const hit = h[S.find.idx];
+  $("#find-count").textContent = `${S.find.idx + 1}/${h.length}`;
+  const st = S.pages[hit.page];
+  if (st.rendered === S.scale && st.textDiv) {
+    S.pages.forEach((_, i) => markFindHits(i));
+  } else {
+    goToPage(hit.page + 1, { flash: false });
+    st.onRendered = () => markFindHits(hit.page);
+  }
+}
+
+// ---------------------------------------------------------------- selection bar
+let selInfo = null;
+function selectionInfo() {
+  const sel = getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  const text = sel.toString().trim();
+  if (!text) return null;
+  const node = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
+  const pageEl = node?.closest?.(".page");
+  if (!pageEl) return null;
+  return { text, page: +pageEl.dataset.index + 1, range: sel.getRangeAt(0) };
+}
+
+function showSelbar() {
+  selInfo = selectionInfo();
+  const bar = $("#selbar");
+  if (!selInfo) { bar.hidden = true; return; }
+  const rects = [...selInfo.range.getClientRects()];
+  const last = rects[rects.length - 1] || selInfo.range.getBoundingClientRect();
+  const preset = [...bar.querySelectorAll(".hl-dot[data-c]")].some((d) => d.dataset.c === S.color.highlighter);
+  bar.querySelectorAll(".hl-dot[data-c]").forEach((d) => d.classList.toggle("active", d.dataset.c === S.color.highlighter));
+  const custom = $("#hl-custom-dot");
+  custom.classList.toggle("active", !preset);
+  if (!preset) { custom.style.setProperty("--c", S.color.highlighter); $("#hl-custom").value = S.color.highlighter; }
+  bar.hidden = false;
+  const bw = bar.offsetWidth;
+  bar.style.left = Math.max(8, Math.min(innerWidth - bw - 8, last.right - bw / 2)) + "px";
+  bar.style.top = Math.min(innerHeight - 44, last.bottom + 8) + "px";
+}
+function hideSelbar() { $("#selbar").hidden = true; }
+
+function highlightSelection() {
+  if (!selInfo) return;
+  const ops = [];
+  const color = [...hexToRgb(S.color.highlighter), HL_ALPHA];
+  for (const r of selInfo.range.getClientRects()) {
+    if (r.width < 1 || r.height < 1) continue;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const st = S.pages.find((p) => { const b = p.el.getBoundingClientRect(); return cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom; });
+    if (!st) continue;
+    const i = S.pages.indexOf(st);
+    const b = st.el.getBoundingClientRect();
+    const y = (cy - b.top) / S.scale, h = r.height / S.scale;
+    const item = { type: "stroke", tool: "highlighter", color, width: h, pts: [(r.left - b.left) / S.scale, y, (r.right - b.left) / S.scale, y], pr: null };
+    itemsOf(i).push(item);
+    ops.push({ t: "add", page: i, item });
+  }
+  if (ops.length) pushOp({ t: "multi", ops });
+  getSelection().removeAllRanges();
+  hideSelbar();
+}
+
+// ---------------------------------------------------------------- AI sidebar
+const AIS = { key: "", model: AI.DEFAULTS.model, baseUrl: AI.DEFAULTS.baseUrl, budget: AI.DEFAULTS.budgetChars, freeOnly: false };
+const chat = { history: [], abort: null, quote: null };
+
+async function loadAiSettings() {
+  AIS.key = await P.getSetting("ai.key", "");
+  AIS.model = await P.getSetting("ai.model", AI.DEFAULTS.model);
+  AIS.baseUrl = await P.getSetting("ai.baseUrl", AI.DEFAULTS.baseUrl);
+  AIS.budget = await P.getSetting("ai.budget", AI.DEFAULTS.budgetChars);
+  AIS.freeOnly = await P.getSetting("ai.freeOnly", false);
+  $("#ai-model-name").textContent = AIS.model;
+}
+
+function showAiPane(name) {
+  for (const p of ["chat", "search", "web", "settings"]) $("#ai-" + p).hidden = p !== name;
+  $$(".ai-tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
+  $("#ai-model-line").hidden = name === "web";
+  if (name === "settings") fillSettings();
+  if (name === "web") loadWebSite(false);
+}
+
+// ---- Web AI tab: Gemini / ChatGPT website in a frame, with the user's own login ----
+let webSeq = 0;
+function loadWebSite(force) {
+  const f = $("#web-frame");
+  const url = $("#web-site").value;
+  if (!force && f.dataset.site === url) return;
+  f.dataset.site = url;
+  f.src = url;
+  P.setSetting("web.site", url);
+}
+
+function sendToWeb(text) {
+  const f = $("#web-frame");
+  if (!text) { toast("Nothing to send."); return; }
+  const id = ++webSeq;
+  const origin = new URL(f.dataset.site || $("#web-site").value).origin;
+  let done = false;
+  const onAck = (e) => {
+    if (e.source !== f.contentWindow || e.data?.type !== "inkwell-insert-result" || e.data.id !== id) return;
+    if (!e.data.ok) return fallback();
+    done = true;
+    window.removeEventListener("message", onAck);
+    toast("Added to the prompt box. Edit it, then send.");
+  };
+  const fallback = async () => {
+    if (done) return;
+    done = true;
+    window.removeEventListener("message", onAck);
+    try { await navigator.clipboard.writeText(text); toast("Copied. Click the prompt box and press Ctrl+V.", 4000); }
+    catch { toast("Could not reach the site or the clipboard.", 4000); }
+  };
+  window.addEventListener("message", onAck);
+  try { f.contentWindow.postMessage({ type: "inkwell-insert", id, text }, origin); } catch {}
+  setTimeout(fallback, 1500);
+}
+
+async function webSendPage() {
+  if (!S.pdf) return toast("Open a PDF first.");
+  const texts = await pageTexts();
+  const t = (texts[S.cur] || "").replace(/\n\s*\n+/g, "\n").trim();
+  if (!t) return toast("This page has no text layer (scanned?). Select text, or use the Chat tab, which can send a page image.", 5000);
+  sendToWeb(`From "${S.name}", page ${S.cur + 1}:\n\n${t}\n\n`);
+}
+
+function webSendSelection() {
+  const s = selectionInfo() || selInfo;
+  if (!s?.text) return toast("Select text in the PDF first.");
+  sendToWeb(`From "${S.name}", page ${s.page}:\n\n"${s.text}"\n\n`);
+}
+
+function setAiOpen(open, focus = false) {
+  document.body.classList.toggle("no-ai", !open);
+  $("#btn-ai").classList.toggle("active", open);
+  P.setSetting("ui.ai", open);
+  if (open && focus && $("#ai-chat").hidden === false) setTimeout(() => $("#prompt").focus(), 0);
+  if (S.fit && S.pdf) setTimeout(() => applyScale(fitScale()), 0);
+}
+
+function fillSettings() {
+  $("#set-key").value = AIS.key;
+  $("#set-model").value = AIS.model;
+  $("#set-base").value = AIS.baseUrl;
+  $("#set-budget").value = AIS.budget;
+  $("#set-free").checked = AIS.freeOnly;
+  $("#models-note").textContent = "";
+}
+
+let models = [];
+async function loadModels() {
+  const base = $("#set-base").value.trim() || AI.DEFAULTS.baseUrl;
+  $("#models-note").textContent = "Loading models…";
+  try {
+    if (!base.startsWith("https://openrouter.ai") && !(await P.hasOrigin(base)) && !(await P.requestOrigin(base))) {
+      $("#models-note").textContent = "Permission to reach that server was not given.";
+      return;
+    }
+    models = await AI.listModels(base, $("#set-key").value.trim());
+    fillModelList();
+  } catch (e) {
+    $("#models-note").textContent = "Could not load models: " + (e.message || e);
+  }
+}
+function fillModelList() {
+  const free = $("#set-free").checked;
+  const list = models.filter((m) => !free || m.free);
+  $("#model-list").replaceChildren(...list.map((m) => {
+    const o = document.createElement("option");
+    o.value = m.id;
+    o.label = `${m.name}${m.free ? " · free" : ""}${m.vision ? " · images" : ""}`;
+    return o;
+  }));
+  $("#models-note").textContent = `${list.length} models${free ? " (free only)" : ""}. Type to filter the Model box.`;
+}
+
+async function saveSettings(e) {
+  e.preventDefault();
+  const base = ($("#set-base").value.trim() || AI.DEFAULTS.baseUrl).replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(base)) { $("#models-note").textContent = "The base URL must start with http:// or https://"; return; }
+  if (!base.startsWith("https://openrouter.ai") && !(await P.hasOrigin(base)) && !(await P.requestOrigin(base))) {
+    $("#models-note").textContent = "Permission to reach that server was not given.";
+    return;
+  }
+  AIS.key = $("#set-key").value.trim();
+  AIS.model = $("#set-model").value.trim() || AI.DEFAULTS.model;
+  AIS.baseUrl = base;
+  AIS.budget = Math.max(4000, +$("#set-budget").value || AI.DEFAULTS.budgetChars);
+  AIS.freeOnly = $("#set-free").checked;
+  await Promise.all([
+    P.setSetting("ai.key", AIS.key), P.setSetting("ai.model", AIS.model), P.setSetting("ai.baseUrl", AIS.baseUrl),
+    P.setSetting("ai.budget", AIS.budget), P.setSetting("ai.freeOnly", AIS.freeOnly),
+  ]);
+  $("#ai-model-name").textContent = AIS.model;
+  showAiPane("chat");
+  toast("AI settings saved");
+}
+
+const needsKey = () => !AIS.key && AIS.baseUrl.startsWith("https://openrouter.ai");
+
+function aiResetChat() {
+  chat.abort?.abort();
+  chat.history = [];
+  setQuote(null);
+  const m = $("#messages");
+  m.replaceChildren();
+  const hello = document.createElement("div");
+  hello.className = "msg hello";
+  hello.innerHTML = S.pdf
+    ? "Ask anything about this PDF. Answers link to pages like <b>p. 3</b> — click one to jump there. Select text with the <b>Select</b> tool to ask about a passage."
+    : "Open a PDF, then ask questions about it here.";
+  m.append(hello);
+  $("#search-results").replaceChildren();
+  updateCtxLine();
+}
+
+function updateCtxLine(ctx) {
+  const el = $("#ai-ctx");
+  if (!S.pdf) { el.textContent = ""; return; }
+  if (!ctx) { el.textContent = `${S.pdf.numPages} pages`; return; }
+  el.textContent = ctx.mode === "full" ? `whole PDF sent · ${S.pdf.numPages} pages` : `excerpts · ${ctx.pages} of ${S.pdf.numPages} pages`;
+}
+
+function setQuote(q) {
+  chat.quote = q;
+  $("#sel-quote").hidden = !q;
+  $("#chip-sel").hidden = !q;
+  if (q) $("#sel-quote span").textContent = `p. ${q.page}: “${q.text}”`;
+}
+
+function addMsg(role, html, cls = "") {
+  const d = document.createElement("div");
+  d.className = `msg ${role} ${cls}`.trim();
+  if (html !== null) d.innerHTML = html;
+  $("#messages").append(d);
+  d.scrollIntoView({ block: "end" });
+  return d;
+}
+
+async function pageImage(i) {
+  const page = await S.pdf.getPage(i + 1);
+  const vp = page.getViewport({ scale: Math.min(2, 1400 / S.vp1[i].width) });
+  const c = document.createElement("canvas");
+  c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+  await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+  return c.toDataURL("image/jpeg", 0.85);
+}
+
+function setBusy(busy) {
+  const b = $("#send");
+  b.querySelector("use").setAttribute("href", busy ? "#i-stop" : "#i-send");
+  b.title = busy ? "Stop" : "Send (Enter)";
+  $("#search-go").disabled = busy;
+}
+
+async function ask(question, { quote = chat.quote, forcePageImage = false } = {}) {
+  if (!S.pdf) { toast("Open a PDF first."); return; }
+  if (needsKey()) { setAiOpen(true); showAiPane("settings"); toast("Add your OpenRouter API key first."); return; }
+  if (chat.abort) return;
+  setAiOpen(true);
+  showAiPane("chat");
+  const userText = quote ? `About this passage from page ${quote.page}:\n"${quote.text}"\n\n${question}` : question;
+  const u = addMsg("user", null);
+  if (quote) {
+    const qd = document.createElement("span");
+    qd.className = "quote";
+    qd.textContent = `p. ${quote.page}: “${quote.text.length > 220 ? quote.text.slice(0, 220) + "…" : quote.text}”`;
+    u.append(qd);
+  }
+  u.append(document.createTextNode(question));
+  setQuote(null);
+  const bot = addMsg("bot", "", "pending");
+  const status = document.createElement("div");
+  status.className = "status";
+  status.textContent = "Reading the PDF…";
+  bot.append(status);
+  chat.abort = new AbortController();
+  setBusy(true);
+  let text = "";
+  try {
+    const texts = await pageTexts();
+    const ctx = AI.buildContext(texts, question + " " + (quote?.text || ""), S.cur + 1, AIS.budget);
+    updateCtxLine(ctx);
+    const curText = (texts[S.cur] || "").trim();
+    const scanned = curText.length < 30;
+    const sys = AI.systemPrompt(S.name, S.pdf.numPages, ctx, `- The user is currently looking at page ${S.cur + 1}.`);
+    let content = userText;
+    if (forcePageImage || (scanned && /page|sayfa|this|bu /i.test(question))) {
+      status.textContent = "Attaching an image of the page…";
+      content = [
+        { type: "text", text: `${userText}\n\n(An image of page ${S.cur + 1} is attached.)` },
+        { type: "image_url", image_url: { url: await pageImage(S.cur) } },
+      ];
+    }
+    status.textContent = "Thinking…";
+    const messages = [{ role: "system", content: sys }, ...chat.history.slice(-12), { role: "user", content }];
+    let pending = false;
+    text = await AI.streamChat({
+      baseUrl: AIS.baseUrl, apiKey: AIS.key, model: AIS.model, messages, signal: chat.abort.signal,
+      onDelta: (t) => {
+        text = t;
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(() => {
+          pending = false;
+          if (!text) return;
+          bot.innerHTML = renderMarkdown(text);
+          const box = $("#messages");
+          if (box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
+        });
+      },
+    });
+    bot.classList.remove("pending");
+    bot.innerHTML = text ? renderMarkdown(text) : "<p><em>(empty answer)</em></p>";
+    chat.history.push({ role: "user", content: userText }, { role: "assistant", content: text });
+  } catch (e) {
+    bot.classList.remove("pending");
+    if (e.name === "AbortError") {
+      bot.innerHTML = text ? renderMarkdown(text) : "";
+      bot.insertAdjacentHTML("beforeend", '<p class="status">Stopped.</p>');
+      if (text) chat.history.push({ role: "user", content: userText }, { role: "assistant", content: text });
+    } else {
+      bot.classList.add("error");
+      bot.textContent = "⚠ " + (e.message || e);
+    }
+  } finally {
+    chat.abort = null;
+    setBusy(false);
+  }
+}
+
+async function aiSearch(q) {
+  q = q.trim();
+  if (!q || !S.pdf) return;
+  if (needsKey()) { showAiPane("settings"); toast("Add your OpenRouter API key first."); return; }
+  if (chat.abort) return;
+  const box = $("#search-results");
+  box.innerHTML = '<div class="status">Searching…</div>';
+  chat.abort = new AbortController();
+  setBusy(true);
+  try {
+    const texts = await pageTexts();
+    const ctx = AI.buildContext(texts, q, S.cur + 1, AIS.budget);
+    updateCtxLine(ctx);
+    const reply = await AI.streamChat({
+      baseUrl: AIS.baseUrl, apiKey: AIS.key, model: AIS.model, signal: chat.abort.signal, temperature: 0,
+      messages: [
+        { role: "system", content: AI.systemPrompt(S.name, S.pdf.numPages, ctx, AI.SEARCH_INSTRUCTION) },
+        { role: "user", content: `Search: ${q}` },
+      ],
+    });
+    const results = AI.parseSearchJson(reply).filter((r) => r.page <= S.pdf.numPages);
+    box.replaceChildren();
+    if (!results.length) { box.innerHTML = '<div class="status">Nothing found for that.</div>'; return; }
+    for (const r of results) {
+      const b = document.createElement("button");
+      b.className = "result";
+      const pg = document.createElement("div"); pg.className = "pg"; pg.textContent = `Page ${r.page}`;
+      const qq = document.createElement("q"); qq.textContent = r.quote;
+      const why = document.createElement("small"); why.textContent = r.why;
+      b.append(pg);
+      if (r.quote) b.append(qq);
+      if (r.why) b.append(why);
+      b.onclick = () => goToPage(r.page, { quote: r.quote });
+      box.append(b);
+    }
+  } catch (e) {
+    box.innerHTML = "";
+    const d = document.createElement("div");
+    d.className = "status";
+    d.textContent = e.name === "AbortError" ? "Stopped." : "⚠ " + (e.message || e);
+    box.append(d);
+  } finally {
+    chat.abort = null;
+    setBusy(false);
+  }
+}
+
+function sendPrompt() {
+  if (chat.abort) { chat.abort.abort(); return; }
+  const ta = $("#prompt");
+  const q = ta.value.trim();
+  if (!q && !chat.quote) return;
+  ta.value = "";
+  autoGrow(ta);
+  ask(q || "Explain this passage.");
+}
+
+function autoGrow(ta) { ta.style.height = "auto"; ta.style.height = Math.min(160, ta.scrollHeight) + "px"; }
+
+function userLanguage() {
+  try { return new Intl.DisplayNames(["en"], { type: "language" }).of(navigator.language.split("-")[0]) || "English"; }
+  catch { return "English"; }
+}
+
+// ---------------------------------------------------------------- tools UI
+function setTool(t) {
+  S.tool = t;
+  document.body.className = document.body.className.replace(/\btool-\w+/g, "").trim();
+  document.body.classList.add("tool-" + t);
+  $$(".tool").forEach((b) => b.classList.toggle("active", b.dataset.tool === t));
+  const hasColor = t in S.color;
+  $("#colors").style.visibility = hasColor ? "" : "hidden";
+  $(".color-pick").style.visibility = hasColor ? "" : "hidden";
+  $("#widths").style.visibility = t in S.widthIdx ? "" : "hidden";
+  syncColorUi();
+  $$(".width").forEach((b) => b.classList.toggle("active", +b.dataset.w === S.widthIdx[t]));
+  if (t !== "select") { getSelection()?.removeAllRanges(); hideSelbar(); }
+  if (t !== "move" && S.sel) select(null, null);
+  P.setSetting("tool", t);
+}
+
+function syncColorUi() {
+  const c = S.color[S.tool];
+  $$(".swatch").forEach((b) => b.classList.toggle("active", b.dataset.c === c));
+  if (c) $("#color-custom").value = c;
+}
+
+function setColor(c) {
+  if (!(S.tool in S.color)) return;
+  S.color[S.tool] = c;
+  syncColorUi();
+  P.setSetting("colors", S.color);
+}
+
+function buildColors() {
+  $("#colors").replaceChildren(...COLORS.map((c) => {
+    const b = document.createElement("button");
+    b.className = "swatch";
+    b.dataset.c = c;
+    b.style.background = c;
+    b.title = c;
+    b.onclick = () => setColor(c);
+    return b;
+  }));
+}
+
+// ---------------------------------------------------------------- wiring
+const setSetting = P.setSetting;
+
+function isTyping(e) {
+  const t = e.target;
+  return t.closest?.("input, textarea, select, [contenteditable]");
+}
+
+function wire() {
+  buildColors();
+  $("#btn-open").onclick = async () => openEntries(await pickFiles());
+  $("#welcome-open").onclick = async () => openEntries(await pickFiles());
+  $("#btn-save").onclick = () => saveToFile(true);
+  $("#btn-image").onclick = () => {
+    const inp = $("#image-input");
+    inp.value = "";
+    inp.onchange = () => { if (inp.files[0]) insertImage(inp.files[0]); };
+    inp.click();
+  };
+  document.addEventListener("paste", (e) => {
+    if (isTyping(e) || !S.pdf) return;
+    const items = [...(e.clipboardData?.items || [])];
+    const img = items.find((it) => it.kind === "file" && it.type.startsWith("image/"));
+    if (img) { e.preventDefault(); insertImage(img.getAsFile()); return; }
+    const text = e.clipboardData?.getData("text/plain");
+    if (text && text.trim()) {
+      e.preventDefault();
+      const i = S.cur, vp = S.vp1[i], st = S.pages[i];
+      const size = WIDTHS.text[S.widthIdx.text];
+      const top = Math.max(0, (viewer.scrollTop - st.el.offsetTop) / S.scale);
+      const item = { type: "text", text: text.replace(/\r/g, "").slice(0, 5000), x: vp.width * 0.1, y: Math.min(vp.height - size * 2, top + 40), size, font: "Sans", color: [...hexToRgb(S.color.text), 1] };
+      itemsOf(i).push(item);
+      pushOp({ t: "add", page: i, item });
+      setTool("move");
+      select(i, item);
+    }
+  });
+  onImageLoad(debounce(() => { S.pages.forEach((st, i) => { if (st.rendered) drawInk(i); }); refreshThumbInk(); }, 50));
+  const menu = $("#save-menu");
+  $("#btn-more").onclick = (e) => {
+    e.stopPropagation();
+    if (!menu.hidden) { menu.hidden = true; return; }
+    $("#opt-autosave").checked = S.file.auto;
+    $$('input[name="save-target"]').forEach((r) => (r.checked = r.value === S.file.target));
+    const xf = S.xoppFound || S.xoppHandle;
+    $("#menu-rmxopp").hidden = !xf;
+    if (xf) $("#menu-rmxopp").textContent = `Remove ${xf.name}…`;
+    const r = e.currentTarget.getBoundingClientRect();
+    menu.hidden = false;
+    menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.left)) + "px";
+    menu.style.top = r.bottom + 4 + "px";
+  };
+  menu.onclick = (e) => {
+    const m = e.target.closest("[data-m]")?.dataset.m;
+    if (!m) return;
+    menu.hidden = true;
+    if (m === "saveas") saveAs();
+    else if (m === "import") importXopp();
+    else if (m === "rmxopp") removeXopp();
+    else if (m === "export") exportPdf();
+    else if (m === "xopp") saveXopp();
+  };
+  $("#opt-autosave").onchange = (e) => setAutosave(e.target.checked);
+  $$('input[name="save-target"]').forEach((r) => (r.onchange = () => r.checked && setTarget(r.value)));
+  document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest?.("#save-menu, #btn-more")) menu.hidden = true; });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.hidden = true; });
+  $("#btn-undo").onclick = undo;
+  $("#btn-redo").onclick = redo;
+  $$(".tool").forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+  $$(".width").forEach((b) => (b.onclick = () => {
+    if (!(S.tool in S.widthIdx)) return;
+    S.widthIdx[S.tool] = +b.dataset.w;
+    $$(".width").forEach((x) => x.classList.toggle("active", x === b));
+    P.setSetting("widths", S.widthIdx);
+  }));
+  $("#color-custom").addEventListener("input", (e) => setColor(e.target.value));
+  $("#btn-zoom-in").onclick = () => zoomBy(1.2);
+  $("#btn-zoom-out").onclick = () => zoomBy(1 / 1.2);
+  $("#zoom").onchange = (e) => {
+    const v = e.target.value;
+    if (v === "fit") { S.fit = true; if (S.pdf) applyScale(fitScale()); }
+    else if (+v) { S.fit = false; if (S.pdf) applyScale(+v); else S.scale = +v; }
+  };
+  $("#btn-sidebar").onclick = () => {
+    const off = document.body.classList.toggle("no-thumbs");
+    P.setSetting("ui.thumbs", !off);
+    if (S.fit && S.pdf) setTimeout(() => applyScale(fitScale()), 0);
+  };
+  const pn = $("#page-num");
+  pn.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { const n = parseInt(pn.value, 10); if (n) goToPage(n, { flash: false }); viewer.focus(); }
+  });
+  pn.addEventListener("focus", () => pn.select());
+
+  viewer.addEventListener("scroll", onScroll, { passive: true });
+  viewer.addEventListener("wheel", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || !S.pdf) return;
+    e.preventDefault();
+    zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
+  }, { passive: false });
+  let resizeT;
+  new ResizeObserver(() => {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => { if (S.fit && S.pdf) { const s = fitScale(); if (Math.abs(s - S.scale) > 0.01) applyScale(s); } }, 150);
+  }).observe(viewer);
+
+  // find
+  const fi = $("#find-input");
+  const findNow = debounce(() => runFind(fi.value), 250);
+  fi.addEventListener("input", findNow);
+  fi.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (S.find.q !== fi.value.trim()) runFind(fi.value); else stepFind(e.shiftKey ? -1 : 1);
+    } else if (e.key === "Escape") { fi.value = ""; runFind(""); viewer.focus(); }
+  });
+  $("#find-next").onclick = () => stepFind(1);
+  $("#find-prev").onclick = () => stepFind(-1);
+
+  // selection
+  document.addEventListener("mouseup", (e) => {
+    if (S.tool !== "select" || e.target.closest("#selbar, #ai, #toolbar")) return;
+    setTimeout(showSelbar, 0);
+  });
+  document.addEventListener("keyup", (e) => { if (S.tool === "select" && e.shiftKey) showSelbar(); });
+  viewer.addEventListener("scroll", hideSelbar, { passive: true });
+  $("#selbar").addEventListener("mousedown", (e) => { if (e.target.id !== "hl-custom") e.preventDefault(); });
+  // Any colour: the picker takes focus, so keep the selection's range and use it on change.
+  let keptSel = null;
+  $("#hl-custom").addEventListener("click", () => { keptSel = selInfo; });
+  $("#hl-custom").addEventListener("change", (e) => {
+    const c = e.target.value;
+    S.color.highlighter = c;
+    P.setSetting("colors", S.color);
+    syncColorUi();
+    $("#hl-custom-dot").style.setProperty("--c", c);
+    if (keptSel) { selInfo = keptSel; keptSel = null; highlightSelection(); }
+  });
+  $("#selbar").addEventListener("click", (e) => {
+    const a = e.target.dataset.a;
+    if (!a || !selInfo) return;
+    const q = { text: selInfo.text.slice(0, 4000), page: selInfo.page };
+    hideSelbar();
+    if (a === "highlight") {
+      const c = e.target.dataset.c;
+      if (c) { S.color.highlighter = c; P.setSetting("colors", S.color); syncColorUi(); }
+      return highlightSelection();
+    }
+    getSelection().removeAllRanges();
+    if (a === "ask") { setQuote(q); setAiOpen(true); showAiPane("chat"); $("#prompt").focus(); }
+    else if (a === "explain") ask("Explain this passage in simple words.", { quote: q });
+    else if (a === "translate") ask(`Translate this passage into ${userLanguage()}. Then add one line on anything that is hard to translate.`, { quote: q });
+  });
+
+  // AI panel
+  $("#btn-ai").onclick = () => setAiOpen(document.body.classList.contains("no-ai"), true);
+  $("#ai-close").onclick = () => setAiOpen(false);
+  $("#ai-settings-btn").onclick = () => showAiPane($("#ai-settings").hidden ? "settings" : "chat");
+  $("#ai-model-line").onclick = () => showAiPane("settings");
+  $("#ai-new").onclick = () => { aiResetChat(); showAiPane("chat"); };
+  $$(".ai-tab").forEach((t) => (t.onclick = () => showAiPane(t.dataset.tab)));
+  P.getSetting("web.site", null).then((v) => { if (v && [...$("#web-site").options].some((o) => o.value === v)) $("#web-site").value = v; });
+  $("#web-site").onchange = () => loadWebSite(true);
+  $("#web-open").onclick = () => window.open($("#web-site").value, "_blank", "noopener");
+  $("#web-send-page").onclick = webSendPage;
+  $("#web-send-sel").onmousedown = (e) => e.preventDefault(); // keep the PDF selection
+  $("#web-send-sel").onclick = webSendSelection;
+  $("#ai-settings").addEventListener("submit", saveSettings);
+  $("#set-cancel").onclick = () => showAiPane("chat");
+  $("#set-load-models").onclick = loadModels;
+  $("#set-free").onchange = () => { if (models.length) fillModelList(); };
+  const ta = $("#prompt");
+  ta.addEventListener("input", () => autoGrow(ta));
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendPrompt(); }
+  });
+  $("#send").onclick = sendPrompt;
+  $("#sel-quote-x").onclick = () => setQuote(null);
+  $$(".quick .chip").forEach((c) => (c.onclick = () => {
+    if (c.dataset.q === "page") ask(`Summarize page ${S.cur + 1}.`, { quote: null, forcePageImage: (S.texts?.[S.cur] || "x").trim().length < 30 && !!S.texts });
+    else if (c.dataset.q === "doc") ask("Summarize the whole document: main points first, then a short outline with page links.", { quote: null });
+    else if (c.dataset.q === "sel") ask("Explain this passage in simple words.");
+  }));
+  $("#search-form").addEventListener("submit", (e) => { e.preventDefault(); aiSearch($("#search-q").value); });
+  $("#search-q").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); aiSearch($("#search-q").value); }
+  });
+  for (const box of ["#messages", "#search-results"]) {
+    $(box).addEventListener("click", (e) => {
+      const c = e.target.closest(".cite");
+      if (c) goToPage(+c.dataset.page);
+    });
+  }
+
+  // splitter
+  const sp = $("#splitter"), aiEl = $("#ai");
+  sp.addEventListener("pointerdown", (e) => {
+    sp.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, w0 = aiEl.offsetWidth;
+    const move = (ev) => (aiEl.style.width = Math.max(280, Math.min(innerWidth * 0.7, w0 - (ev.clientX - x0))) + "px");
+    const up = () => {
+      sp.removeEventListener("pointermove", move);
+      P.setSetting("ui.aiWidth", aiEl.offsetWidth);
+      if (S.fit && S.pdf) applyScale(fitScale());
+    };
+    sp.addEventListener("pointermove", move);
+    sp.addEventListener("pointerup", up, { once: true });
+  });
+
+  // drag & drop
+  let dragDepth = 0;
+  window.addEventListener("dragenter", (e) => { if (e.dataTransfer?.types.includes("Files")) { dragDepth++; document.body.classList.add("dragging"); } });
+  window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    document.body.classList.remove("dragging");
+    const items = [...(e.dataTransfer?.items || [])].filter((it) => it.kind === "file");
+    const entries = await Promise.all(items.map(async (it) => {
+      const handle = it.getAsFileSystemHandle ? await it.getAsFileSystemHandle().catch(() => null) : null;
+      const file = handle?.kind === "file" ? await handle.getFile() : it.getAsFile();
+      return { file, handle: handle?.kind === "file" ? handle : null };
+    }));
+    const files = entries.filter((x) => x.file);
+    const images = files.filter((x) => x.file.type.startsWith("image/"));
+    if (images.length && S.pdf) {
+      const pageEl = document.elementFromPoint(e.clientX, e.clientY)?.closest(".page");
+      const at = pageEl ? (() => { const i = +pageEl.dataset.index, r = pageEl.getBoundingClientRect(); return { page: i, x: (e.clientX - r.left) / S.scale, y: (e.clientY - r.top) / S.scale }; })() : null;
+      for (const im of images) await insertImage(im.file, at);
+      return;
+    }
+    openEntries(files);
+  });
+
+  // keyboard
+  document.addEventListener("keydown", (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod) {
+      const k = e.key.toLowerCase();
+      if (k === "o") { e.preventDefault(); $("#btn-open").click(); }
+      else if (k === "s") { e.preventDefault(); if (e.altKey) saveXopp(); else if (e.shiftKey) saveAs(); else saveToFile(true); }
+      else if (k === "e") { e.preventDefault(); exportPdf(); }
+      else if (k === "j") { e.preventDefault(); $("#btn-ai").click(); }
+      else if (k === "f") { if (S.pdf) { e.preventDefault(); $("#find-input").focus(); $("#find-input").select(); } }
+      else if (isTyping(e)) return;
+      else if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+      else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
+      else if (k === "=" || k === "+") { e.preventDefault(); zoomBy(1.2); }
+      else if (k === "-") { e.preventDefault(); zoomBy(1 / 1.2); }
+      else if (k === "0") { e.preventDefault(); S.fit = false; applyScale(1); }
+      return;
+    }
+    if (isTyping(e) || e.altKey) return;
+    const map = { v: "select", p: "pen", h: "highlighter", e: "eraser", t: "text", m: "move" };
+    if (map[e.key.toLowerCase()]) { setTool(map[e.key.toLowerCase()]); e.preventDefault(); }
+    else if (e.key === "F9") { e.preventDefault(); $("#btn-sidebar").click(); }
+    else if ((e.key === "Delete" || e.key === "Backspace") && S.sel) { e.preventDefault(); deleteSelection(); }
+    else if (e.key === "Escape") { hideSelbar(); if (S.sel) select(null, null); }
+    else if (S.sel && e.key.startsWith("Arrow")) {
+      e.preventDefault();
+      const d = (e.shiftKey ? 10 : 1);
+      const before = geometry(S.sel.item);
+      translateItem(S.sel.item, e.key === "ArrowLeft" ? -d : e.key === "ArrowRight" ? d : 0, e.key === "ArrowUp" ? -d : e.key === "ArrowDown" ? d : 0);
+      pushOp({ t: "edit", page: S.sel.page, item: S.sel.item, before, after: geometry(S.sel.item) });
+    }
+  });
+
+  window.addEventListener("beforeunload", (e) => {
+    const fileBusy = S.file.mode === "on" && (S.file.saving || $("#file-state").textContent === "Saving…");
+    if (S.dirty || fileBusy) { flushSave(); if (fileBusy) saveToFile(false); e.preventDefault(); }
+  });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) flushSave(); });
+}
+
+async function init() {
+  wire();
+  const colors = await P.getSetting("colors", null);
+  if (colors) Object.assign(S.color, colors);
+  const widths = await P.getSetting("widths", null);
+  if (widths) Object.assign(S.widthIdx, widths);
+  const zoom = await P.getSetting("zoom", "fit");
+  if (zoom === "fit") S.fit = true; else { S.fit = false; S.scale = +zoom || 1.25; }
+  if (!(await P.getSetting("ui.thumbs", true))) document.body.classList.add("no-thumbs");
+  const w = await P.getSetting("ui.aiWidth", 0);
+  if (w) $("#ai").style.width = w + "px";
+  setAiOpen(await P.getSetting("ui.ai", true));
+  setTool(await P.getSetting("tool", "pen"));
+  await loadAiSettings();
+  aiResetChat();
+  showRecent();
+  const file = new URLSearchParams(location.search).get("file");
+  if (file) openUrl(file);
+}
+
+init();
