@@ -170,12 +170,13 @@
           <option value="https://grok.com/">Grok</option>
           <option value="https://chat.mistral.ai/chat">Mistral Le Chat</option>
         </select>
+        <button type="button" class="chip" id="web-send-pdf" title="Attach this PDF (with your ink) to the prompt, so the AI can read the whole document">Send PDF</button>
         <button type="button" class="chip" id="web-send-page" title="Put this page's text into the prompt box">Send page</button>
         <button type="button" class="chip" id="web-send-sel" title="Put the selected text into the prompt box">Send selection</button>
         <button type="button" class="chip" id="web-open" title="Open the site in a tab, e.g. to sign in">Open in tab</button>
       </div>
       <iframe id="web-frame" title="Web AI" allow="clipboard-read; clipboard-write; microphone"></iframe>
-      <p class="note web-note">Uses your own login on the site. If sign-in does not work here, use Open in tab, sign in there, then reload this tab. The site cannot see the PDF: Send page / Send selection puts the text into its prompt box (or copies it).</p>
+      <p class="note web-note">Uses your own login on the site. If sign-in does not work here, use Open in tab, sign in there, then reload this tab. The site cannot see the PDF by itself: Send PDF attaches the file (with your ink) to the prompt; Send page / Send selection puts text into its prompt box. Nothing is sent until you press Send on the site.</p>
     </div>
 
     <form id="ai-settings" class="ai-pane" hidden>

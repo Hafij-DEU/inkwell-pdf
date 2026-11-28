@@ -20,6 +20,7 @@ Click the toolbar icon to open the viewer. On a PDF tab, the icon reopens that P
 - Pages with thumbnails, zoom (Ctrl+wheel), find (Ctrl+F), text selection.
 - Save (Ctrl+S) and autosave replace the PDF you opened; Save as (Ctrl+Shift+S) makes a copy. For PDFs opened from disk (file://), allow their folder once (Settings → Saving, or the prompt on first save); Downloads, Documents, Desktop or a drive folder work, the whole Home folder is blocked by the browser.
 - Sidebar Web tab (default): Gemini (default), ChatGPT, Claude, Microsoft Copilot, Perplexity, DeepSeek, Grok or Mistral Le Chat with your own login; pick it in Settings → Sidebar (the only place to change it). Chat and AI search tabs (API key) can be turned off there; with Chat off or no key, Ask AI / Explain / Translate send the selection to the web AI.
+- Send PDF (Web tab): attaches the open PDF, with your ink, to the web AI's prompt so it can read the whole document. Most sites need you to be signed in to take files; if the site takes no file, Inkwell sends the text instead. Nothing is sent until you press Send on the site.
 - Pen (pressure with a stylus), highlighter, eraser, text, images (Ctrl+V paste, Insert image, drop on a page).
 - Move tool (M): drag ink, text or images; drag an image's corner to resize (Shift = free ratio); arrows nudge; Delete removes.
 - Undo/redo; ink autosaves per PDF in the browser and comes back when the same PDF is opened again.

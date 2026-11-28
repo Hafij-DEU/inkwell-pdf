@@ -1758,6 +1758,44 @@ function sendToWeb(text) {
   setTimeout(fallback, 1500);
 }
 
+/** Attach the open PDF (with ink, if any) to the web AI's prompt. Falls back to the document's text. */
+async function webSendPdf() {
+  if (!S.pdf) return toast("Open a PDF first.");
+  const f = $("#web-frame");
+  const btn = $("#web-send-pdf");
+  btn.disabled = true;
+  try {
+    let bytes = S.bytes;
+    if ([...S.items.values()].some((l) => l.length)) {
+      try { bytes = await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform)); } catch { bytes = S.bytes; }
+    }
+    const name = /\.pdf$/i.test(S.name) ? S.name : S.name + ".pdf";
+    const buf = bytes.slice().buffer;
+    const id = ++webSeq;
+    const origin = new URL(f.dataset.site || $("#web-site").value).origin;
+    const how = await new Promise((res) => {
+      const onAck = (e) => {
+        if (e.source !== f.contentWindow || e.data?.type !== "inkwell-file-result" || e.data.id !== id) return;
+        window.removeEventListener("message", onAck); res(e.data.seen ? "seen" : e.data.how ? "maybe" : "");
+      };
+      window.addEventListener("message", onAck);
+      setTimeout(() => { window.removeEventListener("message", onAck); res(""); }, 6000);
+      try { f.contentWindow.postMessage({ type: "inkwell-file", id, bytes: buf, name, mime: "application/pdf", text: `Read the attached PDF "${name}". ` }, origin, [buf]); } catch { res(""); }
+    });
+    if (how === "seen") return toast(`Attached ${name}. Ask your question, then send.`, 4000);
+    if (how === "maybe") return toast(`Gave ${name} to the site, but it does not show it yet. Many sites need you to sign in before you can attach files. If it does not appear, use Send page.`, 7000);
+    // The site took no file (not signed in, or it blocks it): send the text instead.
+    const texts = await pageTexts();
+    let all = texts.map((t, i) => (t || "").replace(/\n\s*\n+/g, "\n").trim() && `[Page ${i + 1}]\n${t.replace(/\n\s*\n+/g, "\n").trim()}`).filter(Boolean).join("\n\n");
+    if (!all) return toast("This site did not take the file, and the PDF has no text layer. Sign in on the site, or use Open in tab and attach it there.", 6000);
+    const MAX = 60000;
+    const cut = all.length > MAX;
+    if (cut) all = all.slice(0, MAX);
+    toast(cut ? "This site did not take the file. Sending the first part of the text instead." : "This site did not take the file. Sending the text instead.", 4000);
+    sendToWeb(`From "${S.name}" (${S.pdf.numPages} pages${cut ? ", text cut short" : ""}):\n\n${all}\n\n`);
+  } finally { btn.disabled = false; }
+}
+
 async function webSendPage() {
   if (!S.pdf) return toast("Open a PDF first.");
   const texts = await pageTexts();
@@ -2267,6 +2305,7 @@ function wire() {
   });
   $("#web-site").onchange = () => loadWebSite(true);
   $("#web-open").onclick = () => window.open($("#web-site").value, "_blank", "noopener");
+  $("#web-send-pdf").onclick = webSendPdf;
   $("#web-send-page").onclick = webSendPage;
   $("#web-send-sel").onmousedown = (e) => e.preventDefault(); // keep the PDF selection
   $("#web-send-sel").onclick = webSendSelection;
