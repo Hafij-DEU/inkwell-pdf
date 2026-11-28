@@ -20,7 +20,11 @@ const WIDTHS = {
   eraser: [3, 7, 14],      // radius
   text: [10, 14, 20],      // font size
 };
-let hlAlpha = 0.5;        // highlighter opacity, setting "hl.alpha"
+let hlFade = 0;           // highlight fade toward white, setting "hl.fade" (0 = full colour)
+/** Highlights are drawn at full strength with multiply blending, so text under them stays sharp;
+ *  "fade" only makes the colour paler. */
+const hlColor = (hex) => [...hexToRgb(hex).map((c) => c + (1 - c) * hlFade), 1];
+const isHl = (it) => it.type === "stroke" && it.tool === "highlighter";
 
 const S = {
   pdf: null, bytes: null, name: "", fp: null, handle: null, url: null,
@@ -410,7 +414,7 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
   document.title = `${name} – Inkwell PDF`;
   $("#welcome").hidden = true;
   $("#url-prompt").hidden = true;
-  for (const id of ["#btn-save", "#btn-more", "#btn-image", "#page-num", "#find-input"]) $(id).disabled = false;
+  for (const id of ["#btn-save", "#btn-more", "#btn-autosave", "#btn-image", "#page-num", "#find-input"]) $(id).disabled = false;
   $("#page-count").textContent = `/ ${pdf.numPages}`;
   buildPages();
   buildThumbs();
@@ -445,13 +449,15 @@ function buildPages() {
     const el = document.createElement("div");
     el.className = "page loading";
     el.dataset.index = i;
+    const hl = document.createElement("canvas");
+    hl.className = "hl";
     const ink = document.createElement("canvas");
     ink.className = "ink";
-    el.append(ink);
+    el.append(hl, ink);
     pagesEl.append(el);
     io.observe(el);
     attachInk(ink, i);
-    return { el, ink, pdfCanvas: null, textDiv: null, rendered: 0, rendering: 0, task: null, visible: false };
+    return { el, hl, ink, pdfCanvas: null, textDiv: null, rendered: 0, rendering: 0, task: null, visible: false };
   });
 }
 
@@ -463,6 +469,7 @@ function releaseFarPages() {
     p.pdfCanvas?.remove(); p.pdfCanvas = null;
     p.textDiv?.remove(); p.textDiv = null;
     p.ink.width = p.ink.height = 0;
+    p.hl.width = p.hl.height = 0;
     p.rendered = 0; p.rendering = 0;
     p.el.classList.add("loading");
   }
@@ -672,6 +679,7 @@ function sizeInk(i) {
   const vp = S.vp1[i];
   const w = Math.floor(vp.width * S.scale * dpr()), h = Math.floor(vp.height * S.scale * dpr());
   if (st.ink.width !== w || st.ink.height !== h) { st.ink.width = w; st.ink.height = h; }
+  if (st.hl.width !== w || st.hl.height !== h) { st.hl.width = w; st.hl.height = h; }
 }
 
 function inkCtx(i) {
@@ -685,12 +693,15 @@ function drawInk(i, extra = null) {
   const st = S.pages[i];
   if (!st || !st.ink.width) return;
   const ctx = st.ink.getContext("2d");
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, st.ink.width, st.ink.height);
+  const hctx = st.hl.getContext("2d");
   const k = S.scale * dpr();
-  ctx.setTransform(k, 0, 0, k, 0, 0);
-  for (const it of S.items.get(i) || []) if (!it._editing) drawItem(ctx, it);
-  if (extra) drawItem(ctx, extra);
+  for (const c of [ctx, hctx]) {
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+    c.setTransform(k, 0, 0, k, 0, 0);
+  }
+  for (const it of S.items.get(i) || []) if (!it._editing) drawItem(isHl(it) ? hctx : ctx, it);
+  if (extra) drawItem(isHl(extra) ? hctx : ctx, extra);
   if (S.sel?.page === i) drawSelection(ctx, S.sel.item);
 }
 
@@ -748,9 +759,10 @@ function attachInk(canvas, i) {
     raf = 0;
     if (!stroke) return;
     const st = S.pages[i];
-    const ctx = st.ink.getContext("2d");
+    const layer = isHl(stroke) ? st.hl : st.ink;
+    const ctx = layer.getContext("2d");
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, st.ink.width, st.ink.height);
+    ctx.clearRect(0, 0, layer.width, layer.height);
     if (base) ctx.drawImage(base, 0, 0);
     const k = S.scale * dpr();
     ctx.setTransform(k, 0, 0, k, 0, 0);
@@ -796,12 +808,12 @@ function attachInk(canvas, i) {
       const w = WIDTHS[tool][S.widthIdx[tool]];
       const c = hexToRgb(S.color[tool]);
       stroke = {
-        type: "stroke", tool, color: [...c, tool === "highlighter" ? hlAlpha : 1], width: w,
+        type: "stroke", tool, color: tool === "highlighter" ? hlColor(S.color.highlighter) : [...c, 1], width: w,
         pts: [], pr: tool === "pen" && e.pointerType === "pen" ? [] : null,
       };
       base = document.createElement("canvas");
       base.width = canvas.width; base.height = canvas.height;
-      base.getContext("2d").drawImage(canvas, 0, 0);
+      base.getContext("2d").drawImage(tool === "highlighter" ? S.pages[i].hl : canvas, 0, 0);
       addPoint(e);
       frame();
     } else if (tool === "eraser") {
@@ -1056,7 +1068,31 @@ async function setTarget(t) {
   toast(t === "xopp" ? "Ink will be saved into a .xopp file next to the PDF (like Xournal++). The PDF is not changed." : "Ink will be saved into the PDF itself (like Edge).", 4500);
 }
 
+/** The autosave button: on/off, plus what autosave is doing right now. */
+function syncAutosaveBtn() {
+  const b = $("#btn-autosave");
+  const st = S.file.state || "idle";
+  const on = !!S.file.auto;
+  const where = targetHandle()?.name || (isXo() ? "a .xopp file" : S.name || "the PDF");
+  b.classList.remove("off", "on", "spin", "ok", "wait", "bad");
+  b.setAttribute("aria-pressed", String(on));
+  if (!on) {
+    b.classList.add("off");
+    b.title = "Autosave is off: press Ctrl+S to save. Click to turn autosave on.";
+    return;
+  }
+  b.classList.add("on");
+  if (st === "saving") { b.classList.add("spin"); b.title = `Autosaving into ${where}…`; }
+  else if (st === "saved") { b.classList.add("ok"); b.title = `Autosave is on: everything is saved in ${where}. Click to turn it off.`; }
+  else if (st === "error") { b.classList.add("bad"); b.title = "Autosave failed: click the red badge to retry. Click here to turn autosave off."; }
+  else if (st === "blocked") { b.classList.add("bad"); b.title = "Autosave can't write into this PDF (encrypted). Switch the save target to .xopp, or export a copy."; }
+  else if (st === "ask") { b.classList.add("wait"); b.title = `Autosave is on and starts after the first save: press Ctrl+S once to ${targetHandle() ? "allow writing " + where : "pick where to save"}. Click to turn autosave off.`; }
+  else b.title = "Autosave is on. Click to turn it off.";
+}
+
 function setFileState(state, msg = "") {
+  S.file.state = state;
+  queueMicrotask(syncAutosaveBtn);
   const b = $("#file-state");
   b.className = "file-state";
   b.hidden = false;
@@ -1112,7 +1148,8 @@ function fileChanged() {
 function setAutosave(on) {
   S.file.auto = on;
   P.setSetting("file.autosave", on);
-  toast(on ? "Autosave on: changes are written into the PDF as you work." : "Autosave off: press Ctrl+S to save into the PDF.");
+  toast(on ? `Autosave on: changes are written into ${isXo() ? "the .xopp" : "the PDF"} as you work.` : `Autosave off: press Ctrl+S to save into ${isXo() ? "the .xopp" : "the PDF"}.`);
+  syncAutosaveBtn();
   if (!S.pdf) return;
   if (S.file.mode === "on" && S.file.dirty) {
     if (on) saveToFile(false);
@@ -1424,6 +1461,7 @@ function showSelbar() {
   const custom = $("#hl-custom-dot");
   custom.classList.toggle("active", !preset);
   if (!preset) { custom.style.setProperty("--c", S.color.highlighter); $("#hl-custom").value = S.color.highlighter; }
+  $("#sel-unhl").hidden = !highlightsInSelection().length;
   bar.hidden = false;
   const bw = bar.offsetWidth;
   bar.style.left = Math.max(8, Math.min(innerWidth - bw - 8, last.right - bw / 2)) + "px";
@@ -1431,10 +1469,62 @@ function showSelbar() {
 }
 function hideSelbar() { $("#selbar").hidden = true; }
 
+/** The selection's line boxes in page coordinates. */
+function selPageRects() {
+  const out = [];
+  for (const r of selInfo.range.getClientRects()) {
+    if (r.width < 1 || r.height < 1) continue;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const st = S.pages.find((p) => { const b = p.el.getBoundingClientRect(); return cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom; });
+    if (!st) continue;
+    const b = st.el.getBoundingClientRect();
+    out.push({ i: S.pages.indexOf(st), x0: (r.left - b.left) / S.scale, x1: (r.right - b.left) / S.scale, y0: (r.top - b.top) / S.scale, y1: (r.bottom - b.top) / S.scale });
+  }
+  return out;
+}
+
+/** Highlights (selection highlights and highlighter strokes) under the selected text. */
+function highlightsInSelection() {
+  const found = [];
+  if (!selInfo) return found;
+  for (const { i, x0, y0, x1, y1 } of selPageRects()) {
+    for (const it of S.items.get(i) || []) {
+      if (!isHl(it) || found.some((f) => f.it === it)) continue;
+      const [a0, b0, a1, b1] = itemBounds(it);
+      const ow = Math.min(a1, x1) - Math.max(a0, x0), oh = Math.min(b1, y1) - Math.max(b0, y0);
+      if (ow > 1 && oh > (y1 - y0) * 0.3) found.push({ i, it });
+    }
+  }
+  return found;
+}
+
+function removeSelHighlights() {
+  const found = highlightsInSelection();
+  getSelection().removeAllRanges();
+  if (!found.length) return;
+  const ops = [];
+  for (const i of new Set(found.map((f) => f.i))) {
+    const list = itemsOf(i);
+    const op = { t: "remove", page: i, list: [] };
+    found.filter((f) => f.i === i).map((f) => list.indexOf(f.it)).filter((k) => k >= 0).sort((a, b) => b - a)
+      .forEach((k) => { op.list.push([k, list[k]]); list.splice(k, 1); });
+    ops.push(op);
+  }
+  const op = ops.length === 1 ? ops[0] : { t: "multi", ops };
+  pushOp(op);
+  toastAction(`Removed ${found.length} highlight${found.length === 1 ? "" : "s"}.`, "Undo", () => undoOp(op), 8000);
+}
+
+/** Undo one particular change, if nothing else happened after it. */
+function undoOp(op) {
+  if (S.undo[S.undo.length - 1] === op) undo();
+  else toast("Other changes came after it: use Ctrl+Z to step back.");
+}
+
 function highlightSelection() {
   if (!selInfo) return;
   const ops = [];
-  const color = [...hexToRgb(S.color.highlighter), hlAlpha];
+  const color = hlColor(S.color.highlighter);
   for (const r of selInfo.range.getClientRects()) {
     if (r.width < 1 || r.height < 1) continue;
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
@@ -1447,7 +1537,11 @@ function highlightSelection() {
     itemsOf(i).push(item);
     ops.push({ t: "add", page: i, item });
   }
-  if (ops.length) pushOp({ t: "multi", ops });
+  if (ops.length) {
+    const op = { t: "multi", ops };
+    pushOp(op);
+    toastAction("Highlighted.", "Undo", () => undoOp(op), 6000);
+  }
   getSelection().removeAllRanges();
   hideSelbar();
 }
@@ -1807,21 +1901,21 @@ function syncColorUi() {
   const c = S.color[S.tool];
   $$(".swatch").forEach((b) => b.classList.toggle("active", b.dataset.c === c));
   if (c) $("#color-custom").value = c;
-  syncHlAlphaUi();
+  syncHlFadeUi();
 }
 
-function syncHlAlphaUi() {
-  const pct = Math.round(hlAlpha * 100);
-  $("#set-hl-alpha").value = pct;
-  $("#hl-alpha-val").textContent = pct + "%";
-  const [r, g, b] = hexToRgb(S.color.highlighter);
-  $("#hl-alpha-demo").style.background = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${hlAlpha})`;
+function syncHlFadeUi() {
+  const pct = Math.round(hlFade * 100);
+  $("#set-hl-fade").value = pct;
+  $("#hl-fade-val").textContent = pct + "%";
+  const [r, g, b] = hlColor(S.color.highlighter);
+  $("#hl-fade-demo").style.background = `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
 }
 
-function setHlAlpha(pct) {
-  hlAlpha = Math.min(100, Math.max(10, +pct || 50)) / 100;
-  syncHlAlphaUi();
-  P.setSetting("hl.alpha", hlAlpha);
+function setHlFade(pct) {
+  hlFade = Math.min(90, Math.max(0, +pct || 0)) / 100;
+  syncHlFadeUi();
+  P.setSetting("hl.fade", hlFade);
 }
 
 function setColor(c) {
@@ -1906,6 +2000,7 @@ function wire() {
     else if (m === "xopp") saveXopp();
   };
   $("#opt-autosave").onchange = (e) => setAutosave(e.target.checked);
+  $("#btn-autosave").onclick = () => setAutosave(!S.file.auto);
   $$('input[name="save-target"]').forEach((r) => (r.onchange = () => r.checked && setTarget(r.value)));
   document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest?.("#save-menu, #btn-more")) menu.hidden = true; });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.hidden = true; });
@@ -1986,6 +2081,7 @@ function wire() {
     if (!a || !selInfo) return;
     const q = { text: selInfo.text.slice(0, 4000), page: selInfo.page };
     hideSelbar();
+    if (a === "unhighlight") return removeSelHighlights();
     if (a === "highlight") {
       const c = e.target.dataset.c;
       if (c) { S.color.highlighter = c; P.setSetting("colors", S.color); syncColorUi(); }
@@ -2013,7 +2109,7 @@ function wire() {
   $("#ai-settings").addEventListener("submit", saveSettings);
   $("#set-cancel").onclick = () => showAiPane("chat");
   $("#set-load-models").onclick = loadModels;
-  $("#set-hl-alpha").oninput = (e) => setHlAlpha(e.target.value);
+  $("#set-hl-fade").oninput = (e) => setHlFade(e.target.value);
   $("#set-free").onchange = () => { if (models.length) fillModelList(); };
   const ta = $("#prompt");
   ta.addEventListener("input", () => autoGrow(ta));
@@ -2132,8 +2228,8 @@ async function init() {
   if (w) $("#ai").style.width = w + "px";
   setAiOpen(await P.getSetting("ui.ai", true));
   setTool(await P.getSetting("tool", "pen"));
-  hlAlpha = Math.min(1, Math.max(0.1, +(await P.getSetting("hl.alpha", 0.5)) || 0.5));
-  syncHlAlphaUi();
+  hlFade = Math.min(0.9, Math.max(0, +(await P.getSetting("hl.fade", 0)) || 0));
+  syncHlFadeUi();
   await loadAiSettings();
   aiResetChat();
   showRecent();

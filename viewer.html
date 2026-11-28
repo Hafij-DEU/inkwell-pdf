@@ -14,6 +14,7 @@
     <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H8.5a2 2 0 0 0-1.9 1.4L4 19.5V7Z"/><path d="M6.6 11.4A2 2 0 0 1 8.5 10H21a1 1 0 0 1 1 1.3l-2.4 7.3A2 2 0 0 1 17.7 20H4l2.6-8.6Z"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/></symbol>
     <symbol id="i-export" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v6h6M12 18v-6M9 15l3 3 3-3"/></symbol>
+    <symbol id="i-autosave" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
     <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
     <symbol id="i-select" viewBox="0 0 24 24"><path d="M5 4h4M5 20h4M7 4v16"/><path d="M13 8h7M13 12h7M13 16h5"/></symbol>
@@ -45,6 +46,7 @@
     <button class="tb" id="btn-open" title="Open PDF or .xopp (Ctrl+O)"><svg><use href="#i-open"/></svg></button>
     <button class="tb" id="btn-save" title="Save the PDF with your ink (Ctrl+S)" disabled><svg><use href="#i-save"/></svg></button>
     <button class="tb caret" id="btn-more" title="Save as, autosave, export" aria-haspopup="menu" disabled><svg><use href="#i-down"/></svg></button>
+    <button class="tb autosave off" id="btn-autosave" title="Autosave" aria-pressed="false" disabled><svg><use href="#i-autosave"/></svg></button>
     <button class="file-state" id="file-state" hidden></button>
   </div>
   <div class="sep"></div>
@@ -172,8 +174,8 @@
 
     <form id="ai-settings" class="ai-pane" hidden>
       <h3>Settings</h3>
-      <label>Highlight opacity <span class="hl-alpha-row"><input id="set-hl-alpha" type="range" min="10" max="100" step="5" value="50"><output id="hl-alpha-val">50%</output></span></label>
-      <p class="note"><span id="hl-alpha-demo" class="hl-alpha-demo">Highlighted text</span> Used for new highlights (selected text and the highlighter pen). Saved right away.</p>
+      <label>Highlight fade <span class="hl-fade-row"><input id="set-hl-fade" type="range" min="0" max="90" step="5" value="0"><output id="hl-fade-val">0%</output></span></label>
+      <p class="note"><span id="hl-fade-demo" class="hl-fade-demo">Highlighted text</span> 0% = full colour, higher = paler. Text under a highlight always stays sharp and black. Used for new highlights; saved right away.</p>
       <h3>AI</h3>
       <label>OpenRouter API key
         <input id="set-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…">
@@ -232,6 +234,7 @@
   <button class="hl-dot" data-a="highlight" data-c="#ff8ad8" style="--c:#ff8ad8" title="Highlight pink" aria-label="Highlight pink"></button>
   <button class="hl-dot" data-a="highlight" data-c="#ffad4d" style="--c:#ffad4d" title="Highlight orange" aria-label="Highlight orange"></button>
   <label class="hl-dot hl-custom" id="hl-custom-dot" title="Highlight in any colour"><input type="color" id="hl-custom" value="#ffd800" aria-label="Highlight in any colour"></label>
+  <button data-a="unhighlight" id="sel-unhl" title="Remove the highlights under the selected text" hidden>Remove highlight</button>
 </div>
 <div id="toast" role="status" hidden></div>
 <input type="file" id="file-input" accept=".pdf,.xopp,application/pdf" multiple hidden>
