@@ -12,7 +12,7 @@ import {
   setGraphicsState, beginText, endText, setFontAndSize, showText, drawObject,
   PDFName, PDFNumber, PDFArray, PDFDict, PDFString, PDFHexString, AFRelationship,
 } from "../vendor/pdf-lib.esm.min.js";
-import { textLines, itemBounds, FONT_STACK } from "./ink.js";
+import { textLines, textBaselineOffset, itemBounds, FONT_STACK } from "./ink.js";
 
 export const NOTES_FILE = "inkwell-notes.json";
 const NM_PREFIX = "inkwell:";
@@ -29,15 +29,16 @@ async function textPng(it) {
   const c = new OffscreenCanvas(1, 1);
   let ctx = c.getContext("2d");
   ctx.font = `${it.size * scale}px ${FONT_STACK}`;
-  const w = Math.max(...lines.map((l) => ctx.measureText(l).width), 1);
+  const w = it.w > 0 ? it.w * scale : Math.max(...lines.map((l) => ctx.measureText(l).width), 1);
   const lh = it.size * 1.25 * scale;
   c.width = Math.ceil(w) + 2;
   c.height = Math.ceil(lh * lines.length) + 2;
   ctx = c.getContext("2d");
   ctx.font = `${it.size * scale}px ${FONT_STACK}`;
-  ctx.textBaseline = "top";
+  ctx.textBaseline = "alphabetic";
   ctx.fillStyle = `rgba(${it.color.slice(0, 3).map((v) => Math.round(v * 255)).join(",")},${it.color[3] ?? 1})`;
-  lines.forEach((l, i) => ctx.fillText(l, 0, i * lh));
+  const off = textBaselineOffset(it) * scale;
+  lines.forEach((l, i) => ctx.fillText(l, 0, i * lh + off));
   const blob = await c.convertToBlob({ type: "image/png" });
   return { bytes: new Uint8Array(await blob.arrayBuffer()), w: c.width / scale, h: c.height / scale };
 }
@@ -116,19 +117,19 @@ async function itemOps(it, inv, shared, res) {
     try { lines.forEach((l) => font.encodeText(l)); } catch { vector = false; }
     if (vector) {
       const fname = res.font(font.ref);
-      const lh = it.size * 1.25;
+      const lh = it.size * 1.25, off = textBaselineOffset(it);
       const alpha = it.color[3] ?? 1;
       lines.forEach((line, i) => {
         ops.push(pushGraphicsState(), concatTransformationMatrix(...inv),
           // flip back so glyphs stand upright; baseline ~0.8em below the top
-          concatTransformationMatrix(1, 0, 0, -1, it.x, it.y + i * lh + it.size * 0.8));
+          concatTransformationMatrix(1, 0, 0, -1, it.x, it.y + i * lh + off));
         if (alpha < 0.999) ops.push(setGraphicsState(res.gs(shared.gstate(alpha, false))));
         ops.push(setFillingRgbColor(it.color[0], it.color[1], it.color[2]), beginText(),
           setFontAndSize(fname, it.size), showText(font.encodeText(line)), endText(), popGraphicsState());
       });
     } else {
       const png = await textPng(it);
-      const img = await shared.image(`text:${it.text}:${it.size}:${it.color}`, png.bytes);
+      const img = await shared.image(`text:${it.text}:${it.size}:${it.w}:${it.color}`, png.bytes);
       ops.push(pushGraphicsState(), concatTransformationMatrix(...inv),
         concatTransformationMatrix(png.w, 0, 0, -png.h, it.x, it.y + png.h), drawObject(res.xo(img.ref)), popGraphicsState());
     }

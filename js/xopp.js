@@ -1,8 +1,10 @@
 // Xournal++ .xopp (gzip XML, fileversion 4) read/write.
 // Item shapes used across the app:
 //   stroke: { type:"stroke", tool:"pen"|"highlighter", color:[r,g,b,a], width, pts:[x,y,x,y...], pr:[w...]|null }
-//   text:   { type:"text", text, x, y, size, font, color:[r,g,b,a] }
+//   text:   { type:"text", text, x, y, size, font, color:[r,g,b,a], w? } (w = box width; Xournal++ gets the wrapped lines)
 // Coordinates are PDF points with the origin at the page's top-left (pdf.js viewport at scale 1).
+
+import { textLines } from "./ink.js";
 
 const NAMED = {
   black: "#000000ff", blue: "#3333ccff", red: "#ff0000ff", green: "#008000ff",
@@ -134,7 +136,7 @@ export function buildXoppXml(pdfName, pages) {
         const b64 = String(it.src).replace(/^data:[^,]*,/, "");
         o.push(`<image left="${fmt(it.x)}" top="${fmt(it.y)}" right="${fmt(it.x + it.w)}" bottom="${fmt(it.y + it.h)}">${b64}</image>`);
       } else if (it.type === "text") {
-        o.push(`<text font="${esc(it.font || "Sans")}" size="${fmt(it.size)}" x="${fmt(it.x)}" y="${fmt(it.y)}" color="${hexColor(it.color)}">${esc(it.text)}</text>`);
+        o.push(`<text font="${esc(it.font || "Sans")}" size="${fmt(it.size)}" x="${fmt(it.x)}" y="${fmt(it.y)}" color="${hexColor(it.color)}">${esc(textLines(it).join("\n"))}</text>`);
       }
     }
     o.push("</layer>", "</page>");

@@ -135,9 +135,18 @@ body.tool-move .page > canvas.ink.over-handle { cursor: nwse-resize; }
 @keyframes flash { 0%, 30% { box-shadow: 0 0 0 4px var(--accent), var(--page-shadow); } 100% { box-shadow: var(--page-shadow); } }
 
 .text-edit {
-  position: absolute; z-index: 5; min-width: 40px; padding: 0; margin: 0; border: 1px dashed var(--accent);
-  background: rgba(255, 255, 255, .85); outline: none; resize: none; overflow: hidden; line-height: 1.25; white-space: pre; color: #000;
+  position: absolute; z-index: 5; min-width: 16px; padding: 0; margin: 0; border: 0; box-sizing: content-box;
+  outline: 1px dashed var(--accent); outline-offset: 1px; background: rgba(255, 255, 255, .55);
+  resize: none; overflow: hidden; line-height: 1.25; white-space: pre; overflow-wrap: break-word; color: #000;
 }
+.text-grip {
+  position: absolute; z-index: 6; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid var(--accent);
+  border-radius: 3px; background: #fff; cursor: nwse-resize; touch-action: none;
+}
+.text-box-preview { position: absolute; z-index: 5; border: 1px dashed var(--accent); background: rgba(47, 95, 208, .06); pointer-events: none; }
+#text-opts[hidden], #widths[hidden] { display: none; }
+.tb.tsize { min-width: 30px; font-weight: 600; font-size: 13px; }
+#text-size { width: 54px; height: 30px; margin: 0 2px; padding: 0 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
 
 /* welcome */
 #welcome { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; }

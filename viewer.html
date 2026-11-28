@@ -72,6 +72,13 @@
     <button class="tb width" data-w="1" title="Medium"><span class="dot" style="--d:7px"></span></button>
     <button class="tb width" data-w="2" title="Thick"><span class="dot" style="--d:11px"></span></button>
   </div>
+  <div class="group" id="text-opts" aria-label="Text size" hidden>
+    <button class="tb tsize" data-size="10" title="Small text (10 pt)">S</button>
+    <button class="tb tsize" data-size="14" title="Medium text (14 pt)">M</button>
+    <button class="tb tsize" data-size="20" title="Large text (20 pt)">L</button>
+    <input id="text-size" type="number" min="4" max="144" step="1" value="14" title="Font size in points (type any size, Enter)" aria-label="Font size">
+    <button class="tb" id="text-scale" aria-pressed="false" title="Resize mode. Off: dragging the box corner re-wraps the text. On: the text grows and shrinks with the box. Shift while dragging flips it."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5h10v2M9 5v12M7 17h4"/><path d="M14 13l6 6M20 15v4h-4"/></svg></button>
+  </div>
   <div class="sep"></div>
   <div class="group">
     <button class="tb" id="btn-zoom-out" title="Zoom out (Ctrl+-)"><svg><use href="#i-zoom-out"/></svg></button>

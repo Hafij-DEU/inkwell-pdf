@@ -18,8 +18,11 @@ const WIDTHS = {
   pen: [0.85, 1.41, 2.26],
   highlighter: [8, 12, 18],
   eraser: [3, 7, 14],      // radius
-  text: [10, 14, 20],      // font size
+  text: [10, 14, 20],      // old font-size setting, read once to seed "text.size"
 };
+const TEXT_SIZES = [10, 14, 20]; // S / M / L buttons
+const clampSize = (n) => Math.min(144, Math.max(4, Math.round(n * 10) / 10));
+const toHex = (c) => "#" + c.slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
 let hlFade = 0;           // highlight fade toward white, setting "hl.fade" (0 = full colour)
 /** Highlights are drawn at full strength with multiply blending, so text under them stays sharp;
  *  "fade" only makes the colour paler. */
@@ -34,7 +37,10 @@ const S = {
   scale: 1.25, fit: true,
   tool: "pen",
   color: { pen: "#000000", highlighter: "#ffd800", text: "#000000" },
-  widthIdx: { pen: 1, highlighter: 1, eraser: 1, text: 1 },
+  widthIdx: { pen: 1, highlighter: 1, eraser: 1 },
+  textSize: 14,       // font size for new text (pt), setting "text.size"
+  textScale: false,   // resizing a text box scales the font (true) or re-wraps the text (false), setting "text.scale"
+  editing: null,      // { page, item, ta, layout, commit } while a text box is being typed in
   undo: [], redo: [],
   cur: 0,
   texts: null,        // page texts for AI/find
@@ -330,10 +336,12 @@ async function showRecent() {
 
 // ---------------------------------------------------------------- document
 function closeDoc() {
+  S.editing?.commit();
   io?.disconnect();
   tio?.disconnect();
   S.task?.destroy();
-  Object.assign(S, { task: null, pdf: null, bytes: null, fp: null, vp1: [], pages: [], items: new Map(), undo: [], redo: [], texts: null, handle: null, url: null, xoppHandle: null, xoppLoaded: false, xoppFound: null, xoppIgnore: false });
+  Object.assign(S, { task: null, pdf: null, bytes: null, fp: null, vp1: [], pages: [], items: new Map(), undo: [], redo: [], texts: null, handle: null, url: null, xoppHandle: null, xoppLoaded: false, xoppFound: null, xoppIgnore: false, sel: null, editing: null });
+  syncTextUi();
   S.find = { q: "", hits: [], idx: -1 };
   S.sel = null;
   pagesEl.replaceChildren();
@@ -716,7 +724,7 @@ function drawSelection(ctx, it) {
   ctx.strokeStyle = "#2f5fd0";
   ctx.setLineDash([5 * px, 3 * px]);
   ctx.strokeRect(x0 - 2 * px, y0 - 2 * px, x1 - x0 + 4 * px, y1 - y0 + 4 * px);
-  if (it.type === "image") {
+  if (it.type === "image" || it.type === "text") {
     ctx.setLineDash([]);
     ctx.fillStyle = "#fff";
     const h = HANDLE * px;
@@ -727,10 +735,23 @@ function drawSelection(ctx, it) {
 }
 
 function onHandle(it, x, y) {
-  if (it.type !== "image") return false;
+  if (it.type !== "image" && it.type !== "text") return false;
+  const [, , x1, y1] = itemBounds(it);
   const r = HANDLE / S.scale;
-  return Math.abs(x - (it.x + it.w)) <= r && Math.abs(y - (it.y + it.h)) <= r;
+  return Math.abs(x - x1) <= r && Math.abs(y - y1) <= r;
 }
+
+/** Resize a text box to width nw (points). Wrap mode sets the box width (text re-wraps);
+ *  scale mode grows/shrinks the font with the box. Shift flips the mode for this drag. */
+function resizeText(item, start, nw, flip) {
+  if (S.textScale !== !!flip) {
+    item.size = clampSize(start.size0 * Math.max(0.05, nw) / start.w0);
+    if (start.w > 0) item.w = start.w * item.size / start.size0;
+  } else {
+    item.w = Math.max(item.size * 1.2, nw);
+  }
+}
+const textStart = (it) => { const b = itemBounds(it); return { w0: Math.max(1, b[2] - b[0]), size0: it.size, w: it.w }; };
 
 function topItemAt(i, x, y) {
   const list = S.items.get(i) || [];
@@ -743,6 +764,8 @@ function select(page, item) {
   S.sel = item ? { page, item } : null;
   if (old && old.page !== page) drawInk(old.page);
   if (page != null) drawInk(page);
+  syncTextUi();
+  syncColorUi();
 }
 
 function pdfPoint(canvas, e) {
@@ -755,7 +778,7 @@ function capture(el, e) {
 }
 
 function attachInk(canvas, i) {
-  let stroke = null, erasing = null, raf = 0, base = null, panning = null, moving = null;
+  let stroke = null, erasing = null, raf = 0, base = null, panning = null, moving = null, boxing = null;
 
   const frame = () => {
     raf = 0;
@@ -787,10 +810,20 @@ function attachInk(canvas, i) {
       return;
     }
     hideSelbar();
+    S.editing?.commit();
     // Drawing never keeps focus in a text box, so tool shortcut keys keep working.
     if (document.activeElement?.matches?.("input, textarea")) document.activeElement.blur();
     const tool = S.tool;
-    if (tool === "text") { e.preventDefault(); startText(i, e); return; }
+    if (tool === "text") {
+      e.preventDefault();
+      const [x, y] = pdfPoint(canvas, e);
+      const hit = [...itemsOf(i)].reverse().find((it) => it.type === "text" && hitItem(it, x, y, 2));
+      if (hit) { editText(i, hit); return; }
+      // Click = a text box that grows with the text; drag = a box of that width (the text wraps).
+      capture(canvas, e);
+      boxing = { x0: x, y0: y, x, y, el: null };
+      return;
+    }
     if (tool === "move") {
       e.preventDefault();
       const [x, y] = pdfPoint(canvas, e);
@@ -800,7 +833,8 @@ function attachInk(canvas, i) {
       select(i, it);
       if (it) {
         capture(canvas, e);
-        moving = { it, x0: x, y0: y, lx: x, ly: y, resize, before: geometry(it), ratio: it.type === "image" ? it.h / it.w : 1 };
+        moving = { it, x0: x, y0: y, lx: x, ly: y, resize, before: geometry(it), ratio: it.type === "image" ? it.h / it.w : 1,
+          text: it.type === "text" ? textStart(it) : null };
       }
       return;
     }
@@ -834,7 +868,10 @@ function attachInk(canvas, i) {
       const [x, y] = pdfPoint(canvas, e);
       if (moving) {
         const it = moving.it;
-        if (moving.resize) {
+        if (moving.resize && moving.text) {
+          resizeText(it, moving.text, x - it.x, e.shiftKey);
+          syncTextUi();
+        } else if (moving.resize) {
           const w = Math.max(8, x - it.x);
           it.w = w;
           it.h = e.shiftKey ? Math.max(8, y - it.y) : w * moving.ratio;
@@ -850,6 +887,17 @@ function attachInk(canvas, i) {
       }
       return;
     }
+    if (boxing) {
+      [boxing.x, boxing.y] = pdfPoint(canvas, e);
+      if (!boxing.el && Math.abs(boxing.x - boxing.x0) * S.scale < 6) return;
+      if (!boxing.el) { boxing.el = document.createElement("div"); boxing.el.className = "text-box-preview"; S.pages[i].el.append(boxing.el); }
+      const b = boxing.el.style;
+      b.left = Math.min(boxing.x, boxing.x0) * S.scale + "px";
+      b.top = Math.min(boxing.y, boxing.y0) * S.scale + "px";
+      b.width = Math.abs(boxing.x - boxing.x0) * S.scale + "px";
+      b.height = Math.max(Math.abs(boxing.y - boxing.y0), S.textSize * 1.25) * S.scale + "px";
+      return;
+    }
     if (stroke) {
       const co = e.getCoalescedEvents?.();
       for (const ev of co?.length ? co : [e]) addPoint(ev);
@@ -861,6 +909,20 @@ function attachInk(canvas, i) {
 
   const end = () => {
     panning = null;
+    if (boxing) {
+      const b = boxing;
+      boxing = null;
+      b.el?.remove();
+      const dx = Math.abs(b.x - b.x0), dy = Math.abs(b.y - b.y0);
+      const color = [...hexToRgb(S.color.text), 1];
+      let size = S.textSize;
+      if (!b.el) {
+        editText(i, { type: "text", text: "", x: b.x0, y: b.y0 - size * 0.6, size, font: "Sans", color }, true);
+      } else {
+        if (S.textScale && dy * S.scale >= 12) size = clampSize(dy / 1.25);
+        editText(i, { type: "text", text: "", x: Math.min(b.x, b.x0), y: Math.min(b.y, b.y0), size, font: "Sans", color, w: Math.max(dx, size * 1.2) }, true);
+      }
+    }
     if (moving) {
       const after = geometry(moving.it);
       if (JSON.stringify(after) !== JSON.stringify(moving.before)) pushOp({ t: "edit", page: i, item: moving.it, before: moving.before, after });
@@ -902,63 +964,144 @@ function eraseAt(i, e, op) {
 }
 
 // text tool
-function startText(i, e) {
-  const [x, y] = pdfPoint(S.pages[i].ink, e);
-  const list = itemsOf(i);
-  const hit = [...list].reverse().find((it) => it.type === "text" && hitItem(it, x, y, 2));
-  if (hit) editText(i, hit);
-  else {
-    const size = WIDTHS.text[S.widthIdx.text];
-    editText(i, { type: "text", text: "", x, y: y - size * 0.6, size, font: "Sans", color: [...hexToRgb(S.color.text), 1] }, true);
-  }
-}
+const keepsTextOpen = (el) => !!el?.closest?.("#text-opts, #colors, .color-pick, .text-grip");
 
 function editText(i, item, isNew = false) {
+  S.editing?.commit();
+  if (S.sel) select(null, null);
   const st = S.pages[i];
   const ta = document.createElement("textarea");
   ta.className = "text-edit";
   ta.value = item.text;
-  const before = { text: item.text };
+  const grip = document.createElement("div");
+  grip.className = "text-grip";
+  grip.title = S.textScale ? "Drag to resize the box and its text (Shift: re-wrap instead)" : "Drag to resize the box; the text wraps (Shift: scale the text instead)";
+  const snap = () => ({ text: item.text, size: item.size, w: item.w, color: item.color.slice(), x: item.x, y: item.y });
+  const before = snap();
   item._editing = true;
   drawInk(i);
   const layout = () => {
-    ta.style.left = item.x * S.scale + "px";
-    ta.style.top = item.y * S.scale + "px";
-    ta.style.font = `${item.size * S.scale}px ${FONT_STACK}`;
+    const k = S.scale;
+    ta.style.left = item.x * k + "px";
+    ta.style.top = item.y * k + "px";
+    ta.style.font = `${item.size * k}px ${FONT_STACK}`;
     ta.style.color = rgba(item.color);
-    ta.style.height = "auto";
-    ta.style.width = "auto";
-    ta.rows = Math.max(1, ta.value.split("\n").length);
-    ta.style.width = Math.max(60, ta.scrollWidth + 8) + "px";
+    const wrap = item.w > 0;
+    ta.style.whiteSpace = wrap ? "pre-wrap" : "pre";
+    ta.style.width = (wrap ? item.w * k : (itemBounds({ ...item, text: ta.value || " " })[2] - item.x) * k + Math.max(4, item.size * k * 0.5)) + "px";
+    ta.style.height = "0px";
+    ta.style.height = Math.max(ta.scrollHeight, item.size * 1.25 * k) + "px";
+    grip.style.left = ta.offsetLeft + ta.offsetWidth - 7 + "px";
+    grip.style.top = ta.offsetTop + ta.offsetHeight - 7 + "px";
   };
-  ta.addEventListener("input", layout);
+  ta.addEventListener("input", () => { item.text = ta.value; layout(); });
   let done = false;
   const commit = () => {
     if (done) return;
     done = true;
+    if (S.editing?.item === item) S.editing = null;
     delete item._editing;
     const text = ta.value.replace(/\s+$/, "");
     ta.remove();
+    grip.remove();
     const list = itemsOf(i);
     if (isNew) {
       if (text) { item.text = text; list.push(item); pushOp({ t: "add", page: i, item }); }
     } else if (!text) {
+      Object.assign(item, before);
       const k = list.indexOf(item);
       if (k >= 0) { list.splice(k, 1); pushOp({ t: "remove", page: i, list: [[k, item]] }); }
-    } else if (text !== before.text) {
+    } else {
       item.text = text;
-      pushOp({ t: "edit", page: i, item, before, after: { text } });
+      const after = snap();
+      if (JSON.stringify(after) !== JSON.stringify(before)) pushOp({ t: "edit", page: i, item, before, after });
     }
     drawInk(i);
+    syncTextUi();
+    syncColorUi();
   };
-  ta.addEventListener("blur", commit);
+  // Clicking the size/colour controls keeps the box open; anything else finishes it.
+  ta.addEventListener("blur", (ev) => {
+    if (keepsTextOpen(ev.relatedTarget)) return;
+    setTimeout(() => { if (document.activeElement !== ta && !keepsTextOpen(document.activeElement)) commit(); }, 0);
+  });
   ta.addEventListener("keydown", (ev) => {
     ev.stopPropagation();
-    if (ev.key === "Escape" || (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey))) { ev.preventDefault(); ta.blur(); }
+    if (ev.key === "Escape" || (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey))) { ev.preventDefault(); commit(); }
   });
-  st.el.append(ta);
+  let rs = null;
+  grip.addEventListener("mousedown", (e) => e.preventDefault());
+  grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    try { grip.setPointerCapture(e.pointerId); } catch {}
+    rs = { cx: e.clientX, ...textStart(item) };
+  });
+  grip.addEventListener("pointermove", (e) => {
+    if (!rs) return;
+    resizeText(item, rs, rs.w0 + (e.clientX - rs.cx) / S.scale, e.shiftKey);
+    layout();
+    syncTextUi();
+  });
+  const gripEnd = () => { if (rs) { rs = null; ta.focus(); } };
+  grip.addEventListener("pointerup", gripEnd);
+  grip.addEventListener("pointercancel", gripEnd);
+  st.el.append(ta, grip);
+  S.editing = { page: i, item, ta, layout, commit };
   layout();
-  setTimeout(() => ta.focus(), 0);
+  syncTextUi();
+  syncColorUi();
+  ta.focus();
+  setTimeout(() => { if (!done && document.activeElement !== ta && !keepsTextOpen(document.activeElement)) ta.focus(); }, 0);
+}
+
+/** The text box the size/colour controls act on: the one being typed in, else the one picked with Move. */
+function activeText() {
+  if (S.editing) return S.editing;
+  if (S.sel?.item?.type === "text") return { page: S.sel.page, item: S.sel.item };
+  return null;
+}
+
+/** Change fields of the active text box (undoable). While typing, the change is recorded when the box closes. */
+function changeText(fields) {
+  const a = activeText();
+  if (!a) return false;
+  if (S.editing) { Object.assign(a.item, fields); S.editing.layout(); return true; }
+  const before = {};
+  for (const k of Object.keys(fields)) before[k] = Array.isArray(a.item[k]) ? a.item[k].slice() : a.item[k];
+  Object.assign(a.item, fields);
+  pushOp({ t: "edit", page: a.page, item: a.item, before, after: fields });
+  return true;
+}
+
+function setTextSize(n) {
+  n = clampSize(+n || 0);
+  if (!(n > 0)) return syncTextUi();
+  const a = activeText();
+  if (a) changeText({ size: n });
+  if (!a || S.tool === "text") { S.textSize = n; P.setSetting("text.size", n); }
+  syncTextUi();
+}
+
+function setTextScale(on) {
+  S.textScale = on;
+  P.setSetting("text.scale", on);
+  syncTextUi();
+  toast(on ? "Resizing a text box now scales its text." : "Resizing a text box now re-wraps its text (font size stays).", 3000);
+}
+
+function syncTextUi() {
+  const a = activeText();
+  const show = S.tool === "text" || !!a;
+  $("#text-opts").hidden = !show;
+  $("#widths").hidden = show && !(S.tool in S.widthIdx);
+  const size = a ? a.item.size : S.textSize;
+  if (document.activeElement !== $("#text-size")) $("#text-size").value = +(+size).toFixed(1);
+  $$(".tsize").forEach((b) => b.classList.toggle("active", Math.abs(+b.dataset.size - size) < 0.05));
+  $("#text-scale").classList.toggle("active", S.textScale);
+  $("#text-scale").setAttribute("aria-pressed", S.textScale);
+  const hasColor = S.tool in S.color || !!a;
+  $("#colors").style.visibility = hasColor ? "" : "hidden";
+  $(".color-pick").style.visibility = hasColor ? "" : "hidden";
 }
 
 // images
@@ -1378,6 +1521,7 @@ function touched(op) {
   if (S.sel && !(S.items.get(S.sel.page) || []).includes(S.sel.item)) S.sel = null;
   const pages = op.t === "multi" ? op.ops.map((o) => o.page) : [op.page];
   new Set(pages).forEach((p) => { drawInk(p); refreshThumbInk(p); });
+  if (activeText()) { syncTextUi(); syncColorUi(); }
   markDirty();
 }
 
@@ -2091,11 +2235,15 @@ function setTool(t) {
   $$(".width").forEach((b) => b.classList.toggle("active", +b.dataset.w === S.widthIdx[t]));
   if (t !== "select") { getSelection()?.removeAllRanges(); hideSelbar(); }
   if (t !== "move" && S.sel) select(null, null);
+  if (t !== "text") S.editing?.commit();
+  syncTextUi();
+  syncColorUi();
   P.setSetting("tool", t);
 }
 
 function syncColorUi() {
-  const c = S.color[S.tool];
+  const a = activeText();
+  const c = a ? toHex(a.item.color) : S.color[S.tool];
   $$(".swatch").forEach((b) => b.classList.toggle("active", b.dataset.c === c));
   if (c) $("#color-custom").value = c;
   syncHlFadeUi();
@@ -2116,6 +2264,14 @@ function setHlFade(pct) {
 }
 
 function setColor(c) {
+  const a = activeText();
+  if (a) {
+    changeText({ color: [...hexToRgb(c), a.item.color[3] ?? 1] });
+    S.color.text = c;
+    P.setSetting("colors", S.color);
+    syncColorUi();
+    return;
+  }
   if (!(S.tool in S.color)) return;
   S.color[S.tool] = c;
   syncColorUi();
@@ -2162,7 +2318,7 @@ function wire() {
     if (text && text.trim()) {
       e.preventDefault();
       const i = S.cur, vp = S.vp1[i], st = S.pages[i];
-      const size = WIDTHS.text[S.widthIdx.text];
+      const size = S.textSize;
       const top = Math.max(0, (viewer.scrollTop - st.el.offsetTop) / S.scale);
       const item = { type: "text", text: text.replace(/\r/g, "").slice(0, 5000), x: vp.width * 0.1, y: Math.min(vp.height - size * 2, top + 40), size, font: "Sans", color: [...hexToRgb(S.color.text), 1] };
       itemsOf(i).push(item);
@@ -2211,6 +2367,19 @@ function wire() {
     P.setSetting("widths", S.widthIdx);
   }));
   $("#color-custom").addEventListener("input", (e) => setColor(e.target.value));
+  // Text options: S / M / L, exact size, resize mode. Buttons don't take focus, so a box being typed in stays open.
+  $$("#text-opts button, #colors").forEach((b) => b.addEventListener("mousedown", (e) => e.preventDefault()));
+  $$(".tsize").forEach((b) => (b.onclick = () => setTextSize(+b.dataset.size)));
+  $("#text-size").addEventListener("change", (e) => setTextSize(e.target.value));
+  $("#text-size").addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); setTextSize(e.target.value); S.editing?.ta.focus(); }
+  });
+  $("#text-scale").onclick = () => setTextScale(!S.textScale);
+  document.addEventListener("focusout", (e) => {
+    if (!S.editing || !keepsTextOpen(e.target) || e.target.closest(".text-grip")) return;
+    setTimeout(() => { const f = document.activeElement; if (S.editing && f !== S.editing.ta && !keepsTextOpen(f)) S.editing.commit(); }, 0);
+  });
   $("#btn-zoom-in").onclick = () => zoomBy(1.2);
   $("#btn-zoom-out").onclick = () => zoomBy(1 / 1.2);
   $("#zoom").onchange = (e) => {
@@ -2432,6 +2601,10 @@ async function init() {
   if (colors) Object.assign(S.color, colors);
   const widths = await P.getSetting("widths", null);
   if (widths) Object.assign(S.widthIdx, widths);
+  const oldText = S.widthIdx.text;
+  delete S.widthIdx.text;
+  S.textSize = clampSize(+(await P.getSetting("text.size", WIDTHS.text[oldText ?? 1] ?? 14)) || 14);
+  S.textScale = !!(await P.getSetting("text.scale", false));
   const zoom = await P.getSetting("zoom", "fit");
   if (zoom === "fit") S.fit = true; else { S.fit = false; S.scale = +zoom || 1.25; }
   if (!(await P.getSetting("ui.thumbs", true))) document.body.classList.add("no-thumbs");

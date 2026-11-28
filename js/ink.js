@@ -50,7 +50,8 @@ export function translateItem(it, dx, dy) {
 
 /** Copy of the fields a move/resize changes, for undo. */
 export function geometry(it) {
-  return it.type === "stroke" ? { pts: it.pts.slice() } : it.type === "image" ? { x: it.x, y: it.y, w: it.w, h: it.h } : { x: it.x, y: it.y };
+  return it.type === "stroke" ? { pts: it.pts.slice() } : it.type === "image" ? { x: it.x, y: it.y, w: it.w, h: it.h }
+    : { x: it.x, y: it.y, size: it.size, w: it.w };
 }
 
 export function drawStroke(ctx, s) {
@@ -104,21 +105,50 @@ export function drawStroke(ctx, s) {
   ctx.restore();
 }
 
+let measureCtx = null;
+const mctx = (it) => { measureCtx ||= new OffscreenCanvas(1, 1).getContext("2d"); measureCtx.font = textFont(it); return measureCtx; };
+
+/** Lines as shown: the typed lines, word-wrapped to the box width it.w (PDF points) when the box has one. */
 export function textLines(it) {
-  return String(it.text).split("\n");
+  const raw = String(it.text).split("\n");
+  if (!(it.w > 0)) return raw;
+  const ctx = mctx(it);
+  const fits = (t) => ctx.measureText(t).width <= it.w;
+  const out = [];
+  for (const line of raw) {
+    let cur = "";
+    for (const word of line.split(/(?<= )/)) { // keep the space with the word before it
+      if (fits(cur + word) || (!cur && fits(word.trimEnd()))) { cur += word; continue; }
+      if (cur) out.push(cur.trimEnd()), (cur = "");
+      if (fits(word.trimEnd())) { cur = word; continue; }
+      for (const ch of word) { // one word wider than the box: break it
+        if (cur && !fits(cur + ch)) out.push(cur), (cur = "");
+        cur += ch;
+      }
+    }
+    out.push(cur.trimEnd());
+  }
+  return out;
+}
+
+/** Distance from a line's top to its baseline, the way a CSS line box with line-height 1.25 places it,
+ *  so text looks the same while typing (textarea) and after (canvas, PDF). */
+export function textBaselineOffset(it) {
+  const m = mctx(it).measureText("Hg");
+  const a = m.fontBoundingBoxAscent ?? it.size * 0.8, d = m.fontBoundingBoxDescent ?? it.size * 0.2;
+  return (it.size * 1.25 - (a + d)) / 2 + a;
 }
 
 export function drawText(ctx, it) {
   ctx.save();
   ctx.fillStyle = rgba(it.color);
   ctx.font = textFont(it);
-  ctx.textBaseline = "top";
-  const lh = it.size * 1.25;
-  textLines(it).forEach((line, i) => ctx.fillText(line, it.x, it.y + i * lh));
+  ctx.textBaseline = "alphabetic";
+  const lh = it.size * 1.25, off = textBaselineOffset(it);
+  textLines(it).forEach((line, i) => ctx.fillText(line, it.x, it.y + i * lh + off));
   ctx.restore();
 }
 
-let measureCtx = null;
 export function itemBounds(it) {
   if (it.type === "image") return [it.x, it.y, it.x + it.w, it.y + it.h];
   if (it.type === "stroke") {
@@ -130,10 +160,9 @@ export function itemBounds(it) {
     const pad = Math.max(it.width, ...(it.pr || [0])) / 2;
     return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
   }
-  measureCtx ||= new OffscreenCanvas(1, 1).getContext("2d");
-  measureCtx.font = textFont(it);
   const lines = textLines(it);
-  const w = Math.max(4, ...lines.map((l) => measureCtx.measureText(l).width));
+  const ctx = mctx(it);
+  const w = it.w > 0 ? it.w : Math.max(4, ...lines.map((l) => ctx.measureText(l).width));
   return [it.x, it.y, it.x + w, it.y + lines.length * it.size * 1.25];
 }
 
