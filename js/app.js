@@ -994,7 +994,14 @@ function editText(i, item, isNew = false) {
     grip.style.left = ta.offsetLeft + ta.offsetWidth - 7 + "px";
     grip.style.top = ta.offsetTop + ta.offsetHeight - 7 + "px";
   };
-  ta.addEventListener("input", () => { item.text = ta.value; layout(); });
+  ta.addEventListener("input", (ev) => {
+    item.text = ta.value;
+    if (ev.inputType === "insertFromPaste" && !(item.w > 0)) {
+      const w = squareBoxWidth(item, Math.max(item.size * 8, (S.vp1[i]?.width ?? 600) - item.x - 8));
+      if (w) item.w = w;
+    }
+    layout();
+  });
   let done = false;
   const commit = () => {
     if (done) return;
@@ -1052,6 +1059,17 @@ function editText(i, item, isNew = false) {
   syncColorUi();
   ta.focus();
   setTimeout(() => { if (!done && document.activeElement !== ta && !keepsTextOpen(document.activeElement)) ta.focus(); }, 0);
+}
+
+/** Box width that makes the text roughly square (wrapped), or 0 when it already fits on one short line. */
+function squareBoxWidth(item, maxW) {
+  const [x0, , x1] = itemBounds({ ...item, w: undefined });
+  const lineW = x1 - x0;
+  const minW = item.size * 8;
+  if (lineW <= minW * 1.5 && !item.text.includes("\n")) return 0;
+  const total = String(item.text).split("\n").reduce((a, l) => a + Math.max(item.size, itemBounds({ ...item, text: l, w: undefined })[2] - x0), 0);
+  const w = Math.sqrt(total * item.size * 1.25) * 1.15;
+  return Math.round(Math.min(maxW, Math.max(minW, Math.min(w, lineW + 1))));
 }
 
 /** The text box the size/colour controls act on: the one being typed in, else the one picked with Move. */
@@ -2320,7 +2338,12 @@ function wire() {
       const i = S.cur, vp = S.vp1[i], st = S.pages[i];
       const size = S.textSize;
       const top = Math.max(0, (viewer.scrollTop - st.el.offsetTop) / S.scale);
-      const item = { type: "text", text: text.replace(/\r/g, "").slice(0, 5000), x: vp.width * 0.1, y: Math.min(vp.height - size * 2, top + 40), size, font: "Sans", color: [...hexToRgb(S.color.text), 1] };
+      const item = { type: "text", text: text.replace(/\r/g, "").slice(0, 5000), x: vp.width * 0.1, y: top + 40, size, font: "Sans", color: [...hexToRgb(S.color.text), 1] };
+      // A long paste becomes a squarish wrapped box instead of one long line; drag its corner to reshape it.
+      const w = squareBoxWidth(item, vp.width * 0.8);
+      if (w) item.w = w;
+      const [, , , y1] = itemBounds(item);
+      item.y = Math.max(4, Math.min(item.y, vp.height - (y1 - item.y) - 4));
       itemsOf(i).push(item);
       pushOp({ t: "add", page: i, item });
       setTool("move");
