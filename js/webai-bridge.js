@@ -26,6 +26,14 @@
     setInterval(report, 1500);
   }
 
+  // Ctrl+S here saves the PDF in Inkwell (instead of the browser's "Save page as").
+  window.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "s") return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.top.postMessage({ type: "inkwell-save" }, ORIGIN);
+  }, true);
+
   const visible = (el) => !!el && el.getClientRects().length > 0;
   const findBox = () => BOXES.flatMap((s) => [...document.querySelectorAll(s)]).find(visible);
 

@@ -179,12 +179,14 @@ export async function canRewrite(pdfBytes) {
 }
 
 /** Clean PDF + items -> PDF with annotations and the notes attachment. */
-export async function writeAnnotated(cleanBytes, pagesItems, transforms) {
+/** meta.id: Inkwell's id for this document, kept in the file so the browser copy is found again
+ *  (rewriting the PDF changes pdf.js's fingerprint). */
+export async function writeAnnotated(cleanBytes, pagesItems, transforms, meta = {}) {
   const pdf = await PDFDocument.load(cleanBytes, { updateMetadata: false });
   const ctx = pdf.context;
   const pages = pdf.getPages();
   const shared = new Shared(pdf);
-  const notes = { app: "Inkwell PDF", version: 1, updated: Date.now(), pages: {} };
+  const notes = { app: "Inkwell PDF", version: 1, updated: Date.now(), ...(meta.id ? { id: String(meta.id) } : {}), pages: {} };
   let n = 0;
   for (const [index, items] of pagesItems) {
     const page = pages[index];

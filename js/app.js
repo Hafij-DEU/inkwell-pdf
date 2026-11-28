@@ -405,7 +405,8 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
     }
   }
   S.task = task; S.pdf = pdf; S.bytes = bytes; S.name = name; S.handle = handle; S.url = url;
-  S.fp = pdf.fingerprints[0] || name;
+  // Saving rewrites the PDF and changes its fingerprint, so a file saved by Inkwell carries the original id.
+  S.fp = fileNotes?.id || pdf.fingerprints[0] || name;
   S.file = { mode: "none", auto: S.file.auto, target: S.file.target, dirty: false, saving: false, pending: false, rewritable: undefined, fromFile: !!fileNotes, tried: false };
   S.diskSize = diskSize;
   const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)));
@@ -413,7 +414,20 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
 
   try {
     let note = await P.idbGet("notes", S.fp);
-    if (fileNotes && (!note || (fileNotes.updated || 0) >= (note.updated || 0))) note = fileNotes;
+    if (fileNotes && !fileNotes.id && !note) {
+      // Saved by an older version: the browser copy is under the pre-save fingerprint. Same name + newer = the same document.
+      const all = await P.idbAll("notes").catch(() => []);
+      note = all.filter((n) => n?.name === name && (n.updated || 0) > (fileNotes.updated || 0)).sort((a, b) => b.updated - a.updated)[0] || null;
+    }
+    // The browser copy is newer than the ink in the file (closed before the file was written): keep it, and save it into the file.
+    if (note && fileNotes && (note.updated || 0) > (fileNotes.updated || 0) && JSON.stringify(note.pages || {}) !== JSON.stringify(fileNotes.pages || {})) {
+      S.file.dirty = true;
+      S.dirty = true;
+      saveSoon();
+    } else if (note && !fileNotes && Object.values(note.pages || {}).some((v) => v?.length) && url?.startsWith("file://")) {
+      S.file.dirty = true; // ink only in the browser so far
+    }
+    if (fileNotes && !S.file.dirty) note = fileNotes;
     if (note?.pages) for (const [k, v] of Object.entries(note.pages)) if (v?.length) S.items.set(+k, v);
     const prev = await P.idbGet("recent", S.fp).catch(() => null);
     S.xoppHandle = prev?.xoppHandle || null;
@@ -1056,6 +1070,7 @@ function editText(i, item, isNew = false) {
   });
   ta.addEventListener("keydown", (ev) => {
     ev.stopPropagation();
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") { ev.preventDefault(); commit(); saveToFile(true); return; }
     if (ev.key === "Escape" || (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey))) { ev.preventDefault(); commit(); }
   });
   let rs = null;
@@ -1238,7 +1253,7 @@ async function originalFile(ask) {
     for (let j = 0; j < parts.length - 1; j++) {
       if (parts[j] !== dir.name) continue;
       try {
-        if (!(await writePermission(dir, ask))) break;
+        if (!(await writePermission(dir, ask))) { S.file.denied = true; break; }
         let d = dir;
         for (let k = j + 1; k < parts.length - 1; k++) d = await d.getDirectoryHandle(parts[k]);
         const fh = await d.getFileHandle(parts[parts.length - 1]);
@@ -1427,7 +1442,7 @@ function setFileState(state, msg = "") {
   }
 }
 
-const fileSaveSoon = debounce(() => saveToFile(false), 1500);
+const fileSaveSoon = debounce(() => saveToFile(false), 900);
 
 function fileChanged() {
   S.file.dirty = true;
@@ -1435,7 +1450,7 @@ function fileChanged() {
   else if (S.file.mode === "on") setFileState("dirty");
   else if (S.file.mode === "ask") {
     setFileState("ask");
-    if (S.file.auto && !S.file.tried) { S.file.tried = true; saveToFile(true, true); }
+    if (S.file.auto && !S.file.tried && (navigator.userActivation?.isActive ?? true)) { S.file.tried = true; saveToFile(true, true); }
   }
 }
 
@@ -1494,9 +1509,15 @@ async function saveToFile(userAction, quiet = false) {
   if (S.file.mode !== "on") {
     if (!userAction) return;
     let h = targetHandle();
+    S.file.denied = false;
     if (!h) h = await linkOriginal(true);
     if (h && (await writePermission(h, true))) {
       S.file.mode = "on";
+    } else if (!h && S.file.denied) {
+      // The folder is allowed, but the browser wants a fresh OK this session and it was not given.
+      setFileState("ask");
+      if (!quiet) toast(`Inkwell may save into ${S.name}, but the browser asks again after a restart. Press Ctrl+S (or Save to PDF) and choose Allow — pick "Allow on every visit" if it is offered.`, 9000);
+      return;
     } else if (!h && localPath() && window.showDirectoryPicker) {
       offerFolder();   // Save means replace the file on disk, never a surprise copy
       return;
@@ -1508,7 +1529,7 @@ async function saveToFile(userAction, quiet = false) {
       // No file access API: hand over a copy instead.
       if (isXo()) return saveXopp();
       const W = await import("./export.js");
-      download(await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform)), S.name, "application/pdf");
+      download(await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform), { id: S.fp }), S.name, "application/pdf");
       return;
     } else {
       toast("Permission to write the file was not given. Your ink stays in the browser.", 5000);
@@ -1529,7 +1550,7 @@ async function saveToFile(userAction, quiet = false) {
       if (S.file.rewritable === undefined) S.file.rewritable = await W.canRewrite(S.bytes);
       if (!S.file.rewritable) { S.file.mode = "blocked"; setFileState("blocked"); return; }
       S.file.dirty = false;
-      out = await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform));
+      out = await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform), { id: S.fp });
     }
     if (S.pdf !== doc || targetHandle() !== h) { S.file.dirty = true; return; }
     const w = await h.createWritable();
@@ -1934,6 +1955,7 @@ function restoreWebChat() {
 }
 function rememberWebChat(e) {
   const f = $("#web-frame");
+  if (e.source === f.contentWindow && e.data?.type === "inkwell-save") { saveToFile(true); return; }
   if (e.source !== f.contentWindow || e.data?.type !== "inkwell-url" || !f.dataset.site) return;
   let u;
   try { u = new URL(e.data.url); } catch { return; }
@@ -1983,7 +2005,7 @@ async function webSendPdf() {
   try {
     let bytes = S.bytes;
     if ([...S.items.values()].some((l) => l.length)) {
-      try { bytes = await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform)); } catch { bytes = S.bytes; }
+      try { bytes = await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform), { id: S.fp }); } catch { bytes = S.bytes; }
     }
     const name = /\.pdf$/i.test(S.name) ? S.name : S.name + ".pdf";
     const buf = bytes.slice().buffer;
@@ -2449,6 +2471,7 @@ function wire() {
   $$(".tsize").forEach((b) => (b.onclick = () => setTextSize(+b.dataset.size)));
   $("#text-size").addEventListener("change", (e) => setTextSize(e.target.value));
   $("#text-size").addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") return; // let the page's Ctrl+S save the PDF
     e.stopPropagation();
     if (e.key === "Enter") { e.preventDefault(); setTextSize(e.target.value); S.editing?.ta.focus(); }
   });
@@ -2669,7 +2692,12 @@ function wire() {
     const fileBusy = S.file.mode === "on" && (S.file.saving || $("#file-state").textContent === "Saving…");
     if (S.dirty || fileBusy) { flushSave(); if (fileBusy) saveToFile(false); e.preventDefault(); }
   });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) flushSave(); });
+  const flushAll = () => {
+    flushSave();
+    if (S.pdf && S.file.dirty && S.file.mode === "on" && S.file.auto) saveToFile(false);
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) flushAll(); });
+  window.addEventListener("pagehide", flushAll);
 }
 
 async function init() {
