@@ -14,6 +14,18 @@
     "textarea:not([readonly]):not([disabled])",
     "[contenteditable='true']",
   ];
+  // Tell Inkwell which chat is open (these sites change the URL without reloading), so it reopens it next time.
+  if (window.parent === window.top && location.ancestorOrigins?.[0] === ORIGIN) {
+    let last = "";
+    const report = () => {
+      if (location.href === last) return;
+      last = location.href;
+      window.parent.postMessage({ type: "inkwell-url", url: last }, ORIGIN);
+    };
+    report();
+    setInterval(report, 1500);
+  }
+
   const visible = (el) => !!el && el.getClientRects().length > 0;
   const findBox = () => BOXES.flatMap((s) => [...document.querySelectorAll(s)]).find(visible);
 

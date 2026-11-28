@@ -418,7 +418,8 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
     const prev = await P.idbGet("recent", S.fp).catch(() => null);
     S.xoppHandle = prev?.xoppHandle || null;
     S.xoppIgnore = !!prev?.ignoreXopp;
-    await P.idbPut("recent", S.fp, { fp: S.fp, name, opened: Date.now(), pages: pdf.numPages, handle, url, xoppHandle: S.xoppHandle, ignoreXopp: S.xoppIgnore });
+    S.recent = { fp: S.fp, name, opened: Date.now(), pages: pdf.numPages, handle, url, xoppHandle: S.xoppHandle, ignoreXopp: S.xoppIgnore, pos: prev?.pos || null };
+    await P.idbPut("recent", S.fp, S.recent);
   } catch (e) { console.warn("storage", e); }
 
   document.title = `${name} – Inkwell PDF`;
@@ -432,7 +433,9 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
   applyScale(S.scale, false);
   updateUndoButtons();
   viewer.scrollTop = 0;
+  restorePos();
   onScroll();
+  restoreWebChat();
   aiResetChat();
   await initFileSave();
   if (!url) checkRememberedXopp();
@@ -602,6 +605,24 @@ function flashQuote(i, quote) {
   setTimeout(() => found.forEach((s) => s.classList.remove("flash")), 2600);
 }
 
+// ---- where you left off: page + scroll position per PDF (stored in its "recent" entry)
+function restorePos() {
+  const pos = S.recent?.pos;
+  if (!pos || !S.pages.length) return;
+  const st = S.pages[Math.min(S.pages.length - 1, Math.max(0, pos.page | 0))];
+  viewer.scrollTop = st.el.offsetTop + Math.min(1, Math.max(0, +pos.frac || 0)) * st.el.offsetHeight;
+}
+const savePos = debounce(() => {
+  if (!S.recent || S.recent.fp !== S.fp || !S.pages.length) return;
+  const st = S.pages[S.cur];
+  if (!st) return;
+  const frac = Math.round(Math.min(1, Math.max(0, (viewer.scrollTop - st.el.offsetTop) / Math.max(1, st.el.offsetHeight))) * 1000) / 1000;
+  if (S.recent.pos?.page === S.cur && S.recent.pos?.frac === frac) return;
+  const pos = (S.recent.pos = { page: S.cur, frac }), fp = S.fp;
+  // read-modify-write: other code updates the same entry (e.g. the .xopp handle)
+  P.idbGet("recent", fp).then((r) => P.idbPut("recent", fp, { ...(r || S.recent), pos })).catch(() => {});
+}, 500);
+
 // current page tracking
 let scrollRaf = 0;
 function onScroll() {
@@ -609,6 +630,7 @@ function onScroll() {
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0;
     if (!S.pages.length) return;
+    savePos();
     const mid = viewer.scrollTop + viewer.clientHeight * 0.35;
     let cur = 0;
     for (let i = 0; i < S.pages.length; i++) {
@@ -1447,7 +1469,7 @@ async function pickSaveHandle() {
     S.name = h.name;
     document.title = `${S.name} – Inkwell PDF`;
     S.file.mode = "on";
-    P.idbPut("recent", S.fp, { fp: S.fp, name: S.name, opened: Date.now(), pages: S.pdf.numPages, handle: h, url: null }).catch(() => {});
+    P.idbPut("recent", S.fp, { fp: S.fp, name: S.name, opened: Date.now(), pages: S.pdf.numPages, handle: h, url: null, pos: S.recent?.pos || null }).catch(() => {});
     return true;
   } catch (e) {
     if (e.name !== "AbortError") setFileState("error", e.message);
@@ -1887,12 +1909,44 @@ async function sendToWebSoon(text) {
 let webSeq = 0;
 function loadWebSite(force) {
   const f = $("#web-frame");
-  const url = $("#web-site").value;
-  if (!force && f.dataset.site === url) return;
-  f.dataset.site = url;
+  const site = $("#web-site").value;
+  if (!force && f.dataset.site === site) return;
+  f.dataset.site = site;
   delete f.dataset.ready;
-  f.src = url;
-  P.setSetting("web.site", url);
+  f.src = f.dataset.url = webChatFor(site) || site;
+  P.setSetting("web.site", site);
+}
+
+// ---- the chat you had open in the Web tab, per PDF (key = fingerprint) plus the last one ("*"); setting "web.chats"
+let webChats = {};
+function webChatFor(site) {
+  for (const k of [S.fp, "*"]) { const c = k && webChats[k]; if (c?.site === site && c.url) return c.url; }
+  return "";
+}
+/** After a PDF opens: show the chat that was open with it last time (if the Web tab is already loaded). */
+function restoreWebChat() {
+  const f = $("#web-frame");
+  if (!f.dataset.site) return;
+  const want = webChatFor(f.dataset.site);
+  if (!want || want === f.dataset.url) return;
+  delete f.dataset.ready;
+  f.src = f.dataset.url = want;
+}
+function rememberWebChat(e) {
+  const f = $("#web-frame");
+  if (e.source !== f.contentWindow || e.data?.type !== "inkwell-url" || !f.dataset.site) return;
+  let u;
+  try { u = new URL(e.data.url); } catch { return; }
+  if (u.origin !== e.origin || u.protocol !== "https:" || /^(accounts|auth|login|signin)\./.test(u.hostname)) return;
+  const siteHost = new URL(f.dataset.site).hostname.split(".").slice(-2).join(".");
+  if (!u.hostname.endsWith(siteHost) && !(siteHost === "microsoft.com" && /(^|\.)copilot\.com$/.test(u.hostname))) return;
+  f.dataset.url = u.href;
+  const entry = { site: f.dataset.site, url: u.href, t: Date.now() };
+  webChats["*"] = entry;
+  if (S.fp) webChats[S.fp] = entry;
+  const keys = Object.keys(webChats).filter((k) => k !== "*").sort((a, b) => webChats[b].t - webChats[a].t);
+  for (const k of keys.slice(80)) delete webChats[k];
+  P.setSetting("web.chats", webChats);
 }
 
 function sendToWeb(text) {
@@ -2633,6 +2687,8 @@ async function init() {
   if (!(await P.getSetting("ui.thumbs", true))) document.body.classList.add("no-thumbs");
   const w = await P.getSetting("ui.aiWidth", 0);
   if (w) $("#ai").style.width = w + "px";
+  webChats = (await P.getSetting("web.chats", null)) || {};
+  window.addEventListener("message", rememberWebChat);
   UI.chat = await P.getSetting("ui.chatTab", true);
   UI.search = await P.getSetting("ui.searchTab", true);
   setAiOpen(await P.getSetting("ui.ai", true));
