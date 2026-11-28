@@ -35,11 +35,13 @@ let dbPromise = null;
 function db() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open("inkwell", 1);
+      const req = indexedDB.open("inkwell", 2);
       req.onupgradeneeded = () => {
         const d = req.result;
-        d.createObjectStore("notes");      // key: pdf fingerprint
-        d.createObjectStore("recent");     // key: pdf fingerprint
+        const have = d.objectStoreNames;
+        if (!have.contains("notes")) d.createObjectStore("notes");      // key: pdf fingerprint
+        if (!have.contains("recent")) d.createObjectStore("recent");    // key: pdf fingerprint
+        if (!have.contains("folders")) d.createObjectStore("folders");  // key: id; folders Save may write into
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -64,6 +66,7 @@ export const idbGet = (store, key) => tx(store, "readonly", (s) => s.get(key));
 export const idbPut = (store, key, val) => tx(store, "readwrite", (s) => s.put(val, key));
 export const idbDel = (store, key) => tx(store, "readwrite", (s) => s.delete(key));
 export const idbAll = (store) => tx(store, "readonly", (s) => s.getAll());
+export const idbKeys = (store) => tx(store, "readonly", (s) => s.getAllKeys());
 
 // ---------- permissions for remote URLs ----------
 export function originPattern(url) {

@@ -215,6 +215,10 @@ body.no-ai #ai, body.no-ai #splitter { display: none; }
 #ai-settings { overflow-y: auto; padding: 12px; gap: 10px; }
 #ai-settings h3 { margin: 0; }
 #ai-settings h3 + h3, #ai-settings .note + h3 { margin-top: 6px; }
+#ai-settings .folder-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+#ai-settings .folder-list li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+#ai-settings .folder-list li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ai-settings .folder-list li button { height: 28px; padding: 0 10px; }
 #ai-settings .hl-fade-row { display: flex; align-items: center; gap: 10px; font-weight: 400; }
 #ai-settings .hl-fade-row input[type=range] { flex: 1; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }
 #ai-settings .hl-fade-row output { min-width: 3.5ch; text-align: right; font-variant-numeric: tabular-nums; }

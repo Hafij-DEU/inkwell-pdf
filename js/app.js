@@ -380,6 +380,7 @@ function openDoc(bytes) {
 }
 
 async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
+  const diskSize = bytes.length;
   await flushSave();
   closeDoc();
   let task = openDoc(bytes);
@@ -397,7 +398,8 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
   }
   S.task = task; S.pdf = pdf; S.bytes = bytes; S.name = name; S.handle = handle; S.url = url;
   S.fp = pdf.fingerprints[0] || name;
-  S.file = { mode: "none", auto: S.file.auto, target: S.file.target, dirty: false, saving: false, pending: false, rewritable: undefined, fromFile: !!fileNotes };
+  S.file = { mode: "none", auto: S.file.auto, target: S.file.target, dirty: false, saving: false, pending: false, rewritable: undefined, fromFile: !!fileNotes, tried: false };
+  S.diskSize = diskSize;
   const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)));
   S.vp1 = pages.map((p) => p.getViewport({ scale: 1 }));
 
@@ -1036,6 +1038,111 @@ async function writePermission(h, ask) {
 }
 
 const isXo = () => S.file.target === "xopp";
+
+/** Path parts of the PDF opened from disk (file://), or null. */
+function localPath() {
+  if (!S.url?.startsWith("file://")) return null;
+  try { return decodeURIComponent(new URL(S.url).pathname).split("/").filter(Boolean); } catch { return null; }
+}
+
+/** The original PDF (and its folder) through a folder the user allowed. ask: may show the browser's permission prompt. */
+async function originalFile(ask) {
+  const parts = localPath();
+  if (!parts || !window.showDirectoryPicker) return null;
+  let folders = [];
+  try { folders = await P.idbAll("folders"); } catch { return null; }
+  for (const { handle: dir } of folders) {
+    for (let j = 0; j < parts.length - 1; j++) {
+      if (parts[j] !== dir.name) continue;
+      try {
+        if (!(await writePermission(dir, ask))) break;
+        let d = dir;
+        for (let k = j + 1; k < parts.length - 1; k++) d = await d.getDirectoryHandle(parts[k]);
+        const fh = await d.getFileHandle(parts[parts.length - 1]);
+        if ((await fh.getFile()).size !== S.diskSize) continue; // a different file with the same name
+        return { file: fh, dir: d };
+      } catch { /* not in this folder */ }
+    }
+  }
+  return null;
+}
+
+/** Save means replace: point saving at the original file (or the .xopp next to it). */
+async function linkOriginal(ask, create = true) {
+  const m = await originalFile(ask);
+  if (!m) return null;
+  if (isXo()) {
+    const name = S.xoppFound?.url ? decodeURIComponent(S.xoppFound.url.split("/").pop()) : S.name.replace(/\.pdf$/i, "") + ".xopp";
+    const xh = await m.dir.getFileHandle(name, { create }).catch(() => null);
+    if (!xh) return null;
+    S.xoppHandle = xh; S.xoppLoaded = true; S.xoppIgnore = false; S.xoppFound = { name: xh.name, handle: xh };
+    P.idbGet("recent", S.fp).then((r) => r && P.idbPut("recent", S.fp, { ...r, xoppHandle: xh, ignoreXopp: false })).catch(() => {});
+    return xh;
+  }
+  S.handle = m.file;
+  return m.file;
+}
+
+const startDir = () => {
+  const p = "/" + (localPath() || []).join("/");
+  return /\/Downloads\//.test(p) ? "downloads" : /\/Desktop\//.test(p) ? "desktop" : "documents";
+};
+
+/** Let Inkwell write into a folder (and everything inside it). Must run from a click. */
+async function allowFolder() {
+  if (!window.showDirectoryPicker) { toast("This browser can't give folder access."); return false; }
+  let dir;
+  try {
+    dir = await showDirectoryPicker({ id: "inkwell-folder", mode: "readwrite", startIn: startDir() });
+  } catch (e) {
+    if (e.name !== "AbortError") toast("Could not use that folder: " + (e.message || e), 6000);
+    return false;
+  }
+  const all = await P.idbAll("folders").catch(() => []);
+  for (const f of all) if (await f.handle.isSameEntry?.(dir)) { renderFolders(); return finishAllow(dir); }
+  await P.idbPut("folders", "f" + Date.now(), { handle: dir, name: dir.name, added: Date.now() });
+  renderFolders();
+  return finishAllow(dir);
+}
+async function finishAllow(dir) {
+  if (!S.pdf || !localPath()) { toast(`Inkwell can now save PDFs inside “${dir.name}”.`); return true; }
+  if (!(await linkOriginal(true))) {
+    toast(`${S.name} is not inside “${dir.name}”. Pick the folder that holds it (or a folder above it). The browser does not allow your whole Home folder: pick Documents, Downloads, Desktop or a drive.`, 9000);
+    return false;
+  }
+  S.file.mode = "on";
+  toast(`Saving into ${S.name} itself` + (S.file.auto ? " — autosave is on." : ". Press Ctrl+S to save."), 4500);
+  saveToFile(true);
+  return true;
+}
+
+function offerFolder() {
+  setFileState("ask");
+  toastAction(`To save into ${S.name} itself (replace it), allow Inkwell to write in its folder once. Ctrl+Shift+S saves a copy instead.`, "Allow folder…", allowFolder, 20000);
+}
+
+async function renderFolders() {
+  const ul = $("#folder-list");
+  if (!ul) return;
+  let all = [];
+  try {
+    const keys = await P.idbKeys("folders");
+    const vals = await P.idbAll("folders");
+    all = vals.map((v, i) => ({ ...v, key: keys[i] }));
+  } catch { /* no IDB */ }
+  ul.replaceChildren(...all.map((f) => {
+    const li = document.createElement("li");
+    const span = document.createElement("span");
+    span.textContent = f.name;
+    const x = document.createElement("button");
+    x.type = "button";
+    x.textContent = "Remove";
+    x.onclick = async () => { await P.idbDel("folders", f.key); renderFolders(); };
+    li.append(span, x);
+    return li;
+  }));
+  $("#folder-none").hidden = all.length > 0;
+}
 const targetHandle = () => (isXo() ? S.xoppHandle : S.handle);
 
 async function initFileSave() {
@@ -1045,6 +1152,7 @@ async function initFileSave() {
 }
 
 async function refreshFileMode() {
+  if (!targetHandle()) await linkOriginal(false, false).catch(() => null);
   const h = targetHandle();
   S.file.mode = h && (await writePermission(h, false)) ? "on" : "ask";
   const fromTarget = isXo() ? S.xoppLoaded : S.file.fromFile;
@@ -1086,7 +1194,7 @@ function syncAutosaveBtn() {
   else if (st === "saved") { b.classList.add("ok"); b.title = `Autosave is on: everything is saved in ${where}. Click to turn it off.`; }
   else if (st === "error") { b.classList.add("bad"); b.title = "Autosave failed: click the red badge to retry. Click here to turn autosave off."; }
   else if (st === "blocked") { b.classList.add("bad"); b.title = "Autosave can't write into this PDF (encrypted). Switch the save target to .xopp, or export a copy."; }
-  else if (st === "ask") { b.classList.add("wait"); b.title = `Autosave is on and starts after the first save: press Ctrl+S once to ${targetHandle() ? "allow writing " + where : "pick where to save"}. Click to turn autosave off.`; }
+  else if (st === "ask") { b.classList.add("wait"); b.title = `Autosave is on and starts after the first save: press Ctrl+S once to ${targetHandle() ? "allow writing " + where : localPath() ? "allow this PDF's folder (then it saves into the PDF itself)" : "pick where to save"}. Click to turn autosave off.`; }
   else b.title = "Autosave is on. Click to turn it off.";
 }
 
@@ -1142,7 +1250,10 @@ function fileChanged() {
   S.file.dirty = true;
   if (S.file.mode === "on" && S.file.auto) { setFileState("saving"); fileSaveSoon(); }
   else if (S.file.mode === "on") setFileState("dirty");
-  else if (S.file.mode === "ask") setFileState("ask");
+  else if (S.file.mode === "ask") {
+    setFileState("ask");
+    if (S.file.auto && !S.file.tried) { S.file.tried = true; saveToFile(true, true); }
+  }
 }
 
 function setAutosave(on) {
@@ -1191,7 +1302,7 @@ async function saveAs() {
 }
 
 /** userAction: called from a click/shortcut, so we may show pickers and permission prompts. */
-async function saveToFile(userAction) {
+async function saveToFile(userAction, quiet = false) {
   if (!S.pdf) return;
   if (S.file.mode === "blocked" && !isXo()) return;
   if (!userAction && !S.file.auto) return;
@@ -1199,9 +1310,15 @@ async function saveToFile(userAction) {
   const doc = S.pdf;
   if (S.file.mode !== "on") {
     if (!userAction) return;
-    const h = targetHandle();
+    let h = targetHandle();
+    if (!h) h = await linkOriginal(true);
     if (h && (await writePermission(h, true))) {
       S.file.mode = "on";
+    } else if (!h && localPath() && window.showDirectoryPicker) {
+      offerFolder();   // Save means replace the file on disk, never a surprise copy
+      return;
+    } else if (quiet) {
+      return;
     } else if (!h && window.showSaveFilePicker) {
       if (!(await pickSaveHandle())) return;
     } else if (!h) {
@@ -1235,6 +1352,7 @@ async function saveToFile(userAction) {
     const w = await h.createWritable();
     await w.write(out);
     await w.close();
+    if (!xo && h === S.handle) S.diskSize = out.length;
     setFileState("saved");
   } catch (e) {
     console.error("save to file", e);
@@ -2110,6 +2228,8 @@ function wire() {
   $("#set-cancel").onclick = () => showAiPane("chat");
   $("#set-load-models").onclick = loadModels;
   $("#set-hl-fade").oninput = (e) => setHlFade(e.target.value);
+  $("#folder-add").onclick = allowFolder;
+  renderFolders();
   $("#set-free").onchange = () => { if (models.length) fillModelList(); };
   const ta = $("#prompt");
   ta.addEventListener("input", () => autoGrow(ta));
