@@ -20,7 +20,7 @@ const WIDTHS = {
   eraser: [3, 7, 14],      // radius
   text: [10, 14, 20],      // font size
 };
-const HL_ALPHA = 0.5;
+let hlAlpha = 0.5;        // highlighter opacity, setting "hl.alpha"
 
 const S = {
   pdf: null, bytes: null, name: "", fp: null, handle: null, url: null,
@@ -796,7 +796,7 @@ function attachInk(canvas, i) {
       const w = WIDTHS[tool][S.widthIdx[tool]];
       const c = hexToRgb(S.color[tool]);
       stroke = {
-        type: "stroke", tool, color: [...c, tool === "highlighter" ? HL_ALPHA : 1], width: w,
+        type: "stroke", tool, color: [...c, tool === "highlighter" ? hlAlpha : 1], width: w,
         pts: [], pr: tool === "pen" && e.pointerType === "pen" ? [] : null,
       };
       base = document.createElement("canvas");
@@ -1434,7 +1434,7 @@ function hideSelbar() { $("#selbar").hidden = true; }
 function highlightSelection() {
   if (!selInfo) return;
   const ops = [];
-  const color = [...hexToRgb(S.color.highlighter), HL_ALPHA];
+  const color = [...hexToRgb(S.color.highlighter), hlAlpha];
   for (const r of selInfo.range.getClientRects()) {
     if (r.width < 1 || r.height < 1) continue;
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
@@ -1807,6 +1807,21 @@ function syncColorUi() {
   const c = S.color[S.tool];
   $$(".swatch").forEach((b) => b.classList.toggle("active", b.dataset.c === c));
   if (c) $("#color-custom").value = c;
+  syncHlAlphaUi();
+}
+
+function syncHlAlphaUi() {
+  const pct = Math.round(hlAlpha * 100);
+  $("#set-hl-alpha").value = pct;
+  $("#hl-alpha-val").textContent = pct + "%";
+  const [r, g, b] = hexToRgb(S.color.highlighter);
+  $("#hl-alpha-demo").style.background = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${hlAlpha})`;
+}
+
+function setHlAlpha(pct) {
+  hlAlpha = Math.min(100, Math.max(10, +pct || 50)) / 100;
+  syncHlAlphaUi();
+  P.setSetting("hl.alpha", hlAlpha);
 }
 
 function setColor(c) {
@@ -1998,6 +2013,7 @@ function wire() {
   $("#ai-settings").addEventListener("submit", saveSettings);
   $("#set-cancel").onclick = () => showAiPane("chat");
   $("#set-load-models").onclick = loadModels;
+  $("#set-hl-alpha").oninput = (e) => setHlAlpha(e.target.value);
   $("#set-free").onchange = () => { if (models.length) fillModelList(); };
   const ta = $("#prompt");
   ta.addEventListener("input", () => autoGrow(ta));
@@ -2116,6 +2132,8 @@ async function init() {
   if (w) $("#ai").style.width = w + "px";
   setAiOpen(await P.getSetting("ui.ai", true));
   setTool(await P.getSetting("tool", "pen"));
+  hlAlpha = Math.min(1, Math.max(0.1, +(await P.getSetting("hl.alpha", 0.5)) || 0.5));
+  syncHlAlphaUi();
   await loadAiSettings();
   aiResetChat();
   showRecent();

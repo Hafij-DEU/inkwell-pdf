@@ -212,6 +212,11 @@ body.no-ai #ai, body.no-ai #splitter { display: none; }
 .status { color: var(--muted); font-size: 13px; padding: 6px 0; }
 #ai-settings { overflow-y: auto; padding: 12px; gap: 10px; }
 #ai-settings h3 { margin: 0; }
+#ai-settings h3 + h3, #ai-settings .note + h3 { margin-top: 6px; }
+#ai-settings .hl-alpha-row { display: flex; align-items: center; gap: 10px; font-weight: 400; }
+#ai-settings .hl-alpha-row input[type=range] { flex: 1; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent, #3b82f6); }
+#ai-settings .hl-alpha-row output { min-width: 3.5ch; text-align: right; font-variant-numeric: tabular-nums; }
+.hl-alpha-demo { color: var(--text); padding: 0 3px; border-radius: 2px; }
 #ai-settings label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 13px; }
 #ai-settings input:not([type=checkbox]) { height: 34px; border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; background: var(--surface-2); font-weight: 400; }
 #ai-settings label.check { flex-direction: row; align-items: center; font-weight: 400; }

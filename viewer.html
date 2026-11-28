@@ -171,7 +171,10 @@
     </div>
 
     <form id="ai-settings" class="ai-pane" hidden>
-      <h3>AI settings</h3>
+      <h3>Settings</h3>
+      <label>Highlight opacity <span class="hl-alpha-row"><input id="set-hl-alpha" type="range" min="10" max="100" step="5" value="50"><output id="hl-alpha-val">50%</output></span></label>
+      <p class="note"><span id="hl-alpha-demo" class="hl-alpha-demo">Highlighted text</span> Used for new highlights (selected text and the highlighter pen). Saved right away.</p>
+      <h3>AI</h3>
       <label>OpenRouter API key
         <input id="set-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…">
       </label>
