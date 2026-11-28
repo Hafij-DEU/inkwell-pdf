@@ -27,7 +27,7 @@ async function autoOpen() {
 // Gemini and ChatGPT refuse to be shown inside other pages (X-Frame-Options / CSP
 // frame-ancestors). Drop those headers only for frames that Inkwell itself (or the
 // sites inside its frame, e.g. a sign-in redirect) loads, so the Web AI tab works.
-const FRAME_SITES = ["gemini.google.com", "chatgpt.com", "accounts.google.com", "auth.openai.com"];
+const FRAME_SITES = ["gemini.google.com", "accounts.google.com", "chatgpt.com", "auth.openai.com", "claude.ai", "copilot.microsoft.com", "copilot.com", "www.copilot.com", "login.live.com", "login.microsoftonline.com", "www.perplexity.ai", "chat.deepseek.com", "grok.com", "accounts.x.ai", "chat.mistral.ai", "auth.mistral.ai"];
 
 async function setFrameRules() {
   await chrome.declarativeNetRequest.updateDynamicRules({

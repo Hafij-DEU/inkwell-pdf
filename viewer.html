@@ -126,17 +126,17 @@
   <aside id="ai" aria-label="AI sidebar">
     <div class="ai-head">
       <div class="ai-tabs" role="tablist">
-        <button role="tab" class="ai-tab" data-tab="chat" aria-selected="true">Chat</button>
+        <button role="tab" class="ai-tab" data-tab="web" aria-selected="true" title="AI websites (Gemini, ChatGPT, Claude…) with your own login">Web</button>
+        <button role="tab" class="ai-tab" data-tab="chat" aria-selected="false">Chat</button>
         <button role="tab" class="ai-tab" data-tab="search" aria-selected="false">AI search</button>
-        <button role="tab" class="ai-tab" data-tab="web" aria-selected="false" title="Gemini or ChatGPT website, with your own login">Web</button>
       </div>
       <button class="tb small" id="ai-new" title="New chat"><svg><use href="#i-trash"/></svg></button>
-      <button class="tb small" id="ai-settings-btn" title="AI settings"><svg><use href="#i-settings"/></svg></button>
+      <button class="tb small" id="ai-settings-btn" title="Settings"><svg><use href="#i-settings"/></svg></button>
       <button class="tb small" id="ai-close" title="Close (Ctrl+J)"><svg><use href="#i-close"/></svg></button>
     </div>
     <div id="ai-model-line"><span id="ai-model-name"></span><span id="ai-ctx"></span></div>
 
-    <div id="ai-chat" class="ai-pane">
+    <div id="ai-chat" class="ai-pane" hidden>
       <div id="messages" aria-live="polite"></div>
       <div class="quick">
         <button class="chip" data-q="page">Summarize this page</button>
@@ -158,11 +158,17 @@
       <div id="search-results"></div>
     </div>
 
-    <div id="ai-web" class="ai-pane" hidden>
+    <div id="ai-web" class="ai-pane">
       <div class="web-bar">
-        <select id="web-site" title="Website">
+        <select id="web-site" title="Website" hidden aria-hidden="true">
           <option value="https://gemini.google.com/app">Gemini</option>
           <option value="https://chatgpt.com/">ChatGPT</option>
+          <option value="https://claude.ai/new">Claude</option>
+          <option value="https://copilot.microsoft.com/">Microsoft Copilot</option>
+          <option value="https://www.perplexity.ai/">Perplexity</option>
+          <option value="https://chat.deepseek.com/">DeepSeek</option>
+          <option value="https://grok.com/">Grok</option>
+          <option value="https://chat.mistral.ai/chat">Mistral Le Chat</option>
         </select>
         <button type="button" class="chip" id="web-send-page" title="Put this page's text into the prompt box">Send page</button>
         <button type="button" class="chip" id="web-send-sel" title="Put the selected text into the prompt box">Send selection</button>
@@ -181,7 +187,15 @@
       <ul id="folder-list" class="folder-list"></ul>
       <p class="note" id="folder-none">No folders allowed yet.</p>
       <div class="row"><button type="button" id="folder-add">Allow a folder…</button></div>
-      <h3>AI</h3>
+      <h3>Sidebar</h3>
+      <label>Web AI
+        <select id="set-web-site" title="The AI website the Web tab opens"></select>
+      </label>
+      <label class="check"><input type="checkbox" id="set-show-chat"> Chat tab (needs an API key)</label>
+      <label class="check"><input type="checkbox" id="set-show-search"> AI search tab (needs an API key)</label>
+      <p class="note">The Web tab is the default. With Chat off (or no API key), Ask AI, Explain and Translate send the selected text to the web AI.</p>
+      <div id="ai-api">
+      <h3>AI (API key)</h3>
       <label>OpenRouter API key
         <input id="set-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…">
       </label>
@@ -206,6 +220,7 @@
         </label>
       </details>
       <p class="note warn">Privacy: when you ask, the PDF's text (or the part that fits) is sent to the AI provider you picked.</p>
+      </div>
       <div class="row end">
         <button type="button" id="set-cancel">Cancel</button>
         <button type="submit" class="primary">Save</button>

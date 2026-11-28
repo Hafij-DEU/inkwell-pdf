@@ -1677,12 +1677,48 @@ async function loadAiSettings() {
   $("#ai-model-name").textContent = AIS.model;
 }
 
+const UI = { chat: true, search: true };   // sidebar tabs the user wants (settings ui.chatTab / ui.searchTab)
+let aiPane = "web";                        // last pane other than settings; Web is the default
+
 function showAiPane(name) {
+  if (name === "home") name = aiPane;
+  if ((name === "chat" && !UI.chat) || (name === "search" && !UI.search)) name = "web";
+  if (name !== "settings") aiPane = name;
   for (const p of ["chat", "search", "web", "settings"]) $("#ai-" + p).hidden = p !== name;
   $$(".ai-tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
-  $("#ai-model-line").hidden = name === "web";
+  $("#ai-model-line").hidden = name === "web" || (!UI.chat && !UI.search);
   if (name === "settings") fillSettings();
-  if (name === "web") loadWebSite(false);
+  if (name === "web" && !document.body.classList.contains("no-ai")) loadWebSite(false);
+}
+
+function applyAiTabs() {
+  $('.ai-tab[data-tab="chat"]').hidden = !UI.chat;
+  $('.ai-tab[data-tab="search"]').hidden = !UI.search;
+  $(".ai-tabs").hidden = !UI.chat && !UI.search;   // only Web left: no tab row
+  $("#ai-new").hidden = !UI.chat;
+  $("#ai-api").hidden = !UI.chat && !UI.search;
+  if (!$("#ai-settings").hidden) return;
+  showAiPane(aiPane);
+}
+
+/** Selection actions when Chat is off or has no key: put the text into the web AI's prompt box. */
+function webPrompt(a, q) {
+  const src = `From "${S.name}", page ${q.page}:\n\n"${q.text}"\n\n`;
+  if (a === "explain") return `Explain this passage in simple words.\n\n${src}`;
+  if (a === "translate") return `Translate this passage into ${userLanguage()}. Then add one line on anything that is hard to translate.\n\n${src}`;
+  return src;
+}
+async function sendToWebSoon(text) {
+  setAiOpen(true);
+  showAiPane("web");
+  const f = $("#web-frame");
+  if (!f.dataset.ready) {
+    await new Promise((r) => {
+      const t = setTimeout(r, 10000);
+      f.addEventListener("load", () => { clearTimeout(t); setTimeout(r, 1500); }, { once: true });
+    });
+  }
+  sendToWeb(text);
 }
 
 // ---- Web AI tab: Gemini / ChatGPT website in a frame, with the user's own login ----
@@ -1692,6 +1728,7 @@ function loadWebSite(force) {
   const url = $("#web-site").value;
   if (!force && f.dataset.site === url) return;
   f.dataset.site = url;
+  delete f.dataset.ready;
   f.src = url;
   P.setSetting("web.site", url);
 }
@@ -1740,6 +1777,7 @@ function setAiOpen(open, focus = false) {
   $("#btn-ai").classList.toggle("active", open);
   P.setSetting("ui.ai", open);
   if (open && focus && $("#ai-chat").hidden === false) setTimeout(() => $("#prompt").focus(), 0);
+  if (open && !$("#ai-web").hidden) loadWebSite(false);
   if (S.fit && S.pdf) setTimeout(() => applyScale(fitScale()), 0);
 }
 
@@ -1750,6 +1788,9 @@ function fillSettings() {
   $("#set-budget").value = AIS.budget;
   $("#set-free").checked = AIS.freeOnly;
   $("#models-note").textContent = "";
+  $("#set-web-site").value = $("#web-site").value;
+  $("#set-show-chat").checked = UI.chat;
+  $("#set-show-search").checked = UI.search;
 }
 
 let models = [];
@@ -1797,8 +1838,8 @@ async function saveSettings(e) {
     P.setSetting("ai.budget", AIS.budget), P.setSetting("ai.freeOnly", AIS.freeOnly),
   ]);
   $("#ai-model-name").textContent = AIS.model;
-  showAiPane("chat");
-  toast("AI settings saved");
+  showAiPane("home");
+  toast("Settings saved");
 }
 
 const needsKey = () => !AIS.key && AIS.baseUrl.startsWith("https://openrouter.ai");
@@ -2206,6 +2247,7 @@ function wire() {
       return highlightSelection();
     }
     getSelection().removeAllRanges();
+    if (!UI.chat || needsKey()) return sendToWebSoon(webPrompt(a, q));
     if (a === "ask") { setQuote(q); setAiOpen(true); showAiPane("chat"); $("#prompt").focus(); }
     else if (a === "explain") ask("Explain this passage in simple words.", { quote: q });
     else if (a === "translate") ask(`Translate this passage into ${userLanguage()}. Then add one line on anything that is hard to translate.`, { quote: q });
@@ -2214,18 +2256,28 @@ function wire() {
   // AI panel
   $("#btn-ai").onclick = () => setAiOpen(document.body.classList.contains("no-ai"), true);
   $("#ai-close").onclick = () => setAiOpen(false);
-  $("#ai-settings-btn").onclick = () => showAiPane($("#ai-settings").hidden ? "settings" : "chat");
+  $("#ai-settings-btn").onclick = () => showAiPane($("#ai-settings").hidden ? "settings" : "home");
   $("#ai-model-line").onclick = () => showAiPane("settings");
   $("#ai-new").onclick = () => { aiResetChat(); showAiPane("chat"); };
   $$(".ai-tab").forEach((t) => (t.onclick = () => showAiPane(t.dataset.tab)));
-  P.getSetting("web.site", null).then((v) => { if (v && [...$("#web-site").options].some((o) => o.value === v)) $("#web-site").value = v; });
+  P.getSetting("web.site", null).then((v) => {
+    if (!v || ![...$("#web-site").options].some((o) => o.value === v)) return;
+    $("#web-site").value = v;
+    if ($("#web-frame").dataset.site && !$("#ai-web").hidden && !document.body.classList.contains("no-ai")) loadWebSite(false);
+  });
   $("#web-site").onchange = () => loadWebSite(true);
   $("#web-open").onclick = () => window.open($("#web-site").value, "_blank", "noopener");
   $("#web-send-page").onclick = webSendPage;
   $("#web-send-sel").onmousedown = (e) => e.preventDefault(); // keep the PDF selection
   $("#web-send-sel").onclick = webSendSelection;
   $("#ai-settings").addEventListener("submit", saveSettings);
-  $("#set-cancel").onclick = () => showAiPane("chat");
+  $("#set-cancel").onclick = () => showAiPane("home");
+  $("#set-web-site").replaceChildren(...[...$("#web-site").options].map((o) => new Option(o.textContent, o.value)));
+  $("#set-web-site").onchange = (e) => { $("#web-site").value = e.target.value; P.setSetting("web.site", e.target.value); delete $("#web-frame").dataset.site; };
+  $("#web-frame").addEventListener("load", (e) => { e.target.dataset.ready = "1"; });
+  for (const [id, k] of [["#set-show-chat", "chat"], ["#set-show-search", "search"]]) {
+    $(id).onchange = (e) => { UI[k] = e.target.checked; P.setSetting(`ui.${k}Tab`, UI[k]); applyAiTabs(); };
+  }
   $("#set-load-models").onclick = loadModels;
   $("#set-hl-fade").oninput = (e) => setHlFade(e.target.value);
   $("#folder-add").onclick = allowFolder;
@@ -2346,7 +2398,10 @@ async function init() {
   if (!(await P.getSetting("ui.thumbs", true))) document.body.classList.add("no-thumbs");
   const w = await P.getSetting("ui.aiWidth", 0);
   if (w) $("#ai").style.width = w + "px";
+  UI.chat = await P.getSetting("ui.chatTab", true);
+  UI.search = await P.getSetting("ui.searchTab", true);
   setAiOpen(await P.getSetting("ui.ai", true));
+  applyAiTabs();
   setTool(await P.getSetting("tool", "pen"));
   hlFade = Math.min(0.9, Math.max(0, +(await P.getSetting("hl.fade", 0)) || 0));
   syncHlFadeUi();

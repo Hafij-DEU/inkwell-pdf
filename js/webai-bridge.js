@@ -1,4 +1,4 @@
-// Runs inside Gemini / ChatGPT only when they are shown in Inkwell's sidebar frame.
+// Runs inside the AI websites (Gemini, ChatGPT, Claude, …) only when they are shown in Inkwell's sidebar frame.
 // Inkwell posts text; this puts it into the site's prompt box. It never presses Send.
 (() => {
   if (window.top === window) return;
@@ -6,12 +6,18 @@
   const BOXES = [
     "rich-textarea .ql-editor[contenteditable='true']", // Gemini
     "#prompt-textarea",                                  // ChatGPT
+    "div.ProseMirror[contenteditable='true']",           // Claude, Le Chat
+    "#userInput",                                        // Copilot
+    "#ask-input",                                        // Perplexity
+    "#chat-input",                                       // DeepSeek
     "div[contenteditable='true'][role='textbox']",
-    "textarea",
+    "textarea:not([readonly]):not([disabled])",
+    "[contenteditable='true']",
   ];
+  const visible = (el) => !!el && el.getClientRects().length > 0;
   window.addEventListener("message", (e) => {
     if (e.origin !== ORIGIN || e.data?.type !== "inkwell-insert") return;
-    const box = BOXES.map((s) => document.querySelector(s)).find(Boolean);
+    const box = BOXES.flatMap((s) => [...document.querySelectorAll(s)]).find(visible);
     let ok = false;
     if (box) {
       box.focus();

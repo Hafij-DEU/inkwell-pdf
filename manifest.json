@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Inkwell PDF",
   "short_name": "Inkwell",
-  "version": "0.5.5",
+  "version": "0.6.0",
   "description": "Read, write on and annotate PDFs like Xournal++, with an AI sidebar (OpenRouter) that answers with page links.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1kHxXxM1XQLWebhwSj7xlMajoGVTgVyP1wmGlDj3keg1YE7zX4K5hhQT5VAzqWEkSjs+TxGoyVhlfFZzRlhMKS0fiTmZPQ30tSlqnZdr2lZRltLVcC7ljMlQ2HxqZEMB6yLaxueW+RmfcA73RA1WzO1nGEdTu2hlXZE5F6CnsL+pTKPZ+7jKZowybl2qDUKP795GeXHUWlh6FW70wYKJiuxEJFAAPafMR1ZIM9QUxhvD8X5DWVn+urPyAyzPrPQT0sTr7yWNZBd0HFw7FClMSO5FPHXkEF6doaUGgF6rpmDEuoOi7alrdR0u4VcRhB2iGTO3TOvXjRaBlfX9fB/0xwIDAQAB",
   "minimum_chrome_version": "120",
@@ -35,9 +35,21 @@
     "https://openrouter.ai/*",
     "file:///*",
     "https://gemini.google.com/*",
-    "https://chatgpt.com/*",
     "https://accounts.google.com/*",
-    "https://auth.openai.com/*"
+    "https://chatgpt.com/*",
+    "https://auth.openai.com/*",
+    "https://claude.ai/*",
+    "https://copilot.microsoft.com/*",
+    "https://login.live.com/*",
+    "https://login.microsoftonline.com/*",
+    "https://www.perplexity.ai/*",
+    "https://chat.deepseek.com/*",
+    "https://grok.com/*",
+    "https://accounts.x.ai/*",
+    "https://chat.mistral.ai/*",
+    "https://auth.mistral.ai/*",
+    "https://copilot.com/*",
+    "https://www.copilot.com/*"
   ],
   "optional_host_permissions": [
     "<all_urls>"
@@ -49,7 +61,15 @@
     {
       "matches": [
         "https://gemini.google.com/*",
-        "https://chatgpt.com/*"
+        "https://chatgpt.com/*",
+        "https://claude.ai/*",
+        "https://copilot.microsoft.com/*",
+        "https://www.perplexity.ai/*",
+        "https://chat.deepseek.com/*",
+        "https://grok.com/*",
+        "https://chat.mistral.ai/*",
+        "https://copilot.com/*",
+        "https://www.copilot.com/*"
       ],
       "js": [
         "js/webai-bridge.js"
