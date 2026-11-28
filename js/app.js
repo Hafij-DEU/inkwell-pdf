@@ -1314,6 +1314,24 @@ async function finishAllow(dir) {
   return true;
 }
 
+const FSA_FLAG = "brave://flags/#file-system-access-api";
+const fsaMissing = () => !window.showDirectoryPicker && !window.showSaveFilePicker;
+/** Without the File System Access API the browser can't replace the PDF on disk. */
+function noFileAccess() {
+  setFileState("ask");
+  const brave = !!navigator.brave;
+  const msg = brave
+    ? `Brave has file saving turned off, so Inkwell can't replace ${S.name}. Turn it on once: open ${FSA_FLAG}, set it to Enabled, relaunch Brave. Your ink is kept in the browser meanwhile.`
+    : `This browser can't write files, so Inkwell can't replace ${S.name}. Your ink is kept in the browser; use Export or Save as for a copy.`;
+  if (brave) toastAction(msg, "Open setting", openFsaFlag, 25000);
+  else toast(msg, 9000);
+}
+async function openFsaFlag() {
+  try { if (chrome?.tabs?.create) { await chrome.tabs.create({ url: FSA_FLAG }); return; } } catch { /* not allowed: copy instead */ }
+  try { await navigator.clipboard.writeText(FSA_FLAG); toast(`Copied ${FSA_FLAG} — paste it into the address bar.`, 6000); }
+  catch { toast(`Type ${FSA_FLAG} into the address bar.`, 8000); }
+}
+
 function offerFolder() {
   setFileState("ask");
   toastAction(`To save into ${S.name} itself (replace it), allow Inkwell to write in its folder once. Ctrl+Shift+S saves a copy instead.`, "Allow folder…", allowFolder, 20000);
@@ -1340,6 +1358,8 @@ async function renderFolders() {
     return li;
   }));
   $("#folder-none").hidden = all.length > 0;
+  $("#fsa-off").hidden = !fsaMissing();
+  $("#folder-add").disabled = fsaMissing();
 }
 const targetHandle = () => (isXo() ? S.xoppHandle : S.handle);
 
@@ -1494,7 +1514,12 @@ async function pickSaveHandle() {
 
 async function saveAs() {
   if (!S.pdf) return;
-  if (!window.showSaveFilePicker) return saveToFile(true);
+  if (!window.showSaveFilePicker) {
+    if (isXo()) return saveXopp();
+    const W = await import("./export.js");
+    download(await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform), { id: S.fp }), S.name, "application/pdf");
+    return;
+  }
   if (S.file.saving) { toast("Still saving, try again in a moment."); return; }
   if (await pickSaveHandle()) saveToFile(true);
 }
@@ -1525,6 +1550,10 @@ async function saveToFile(userAction, quiet = false) {
       return;
     } else if (!h && window.showSaveFilePicker) {
       if (!(await pickSaveHandle())) return;
+    } else if (!h && !window.showDirectoryPicker && !window.showSaveFilePicker) {
+      // Brave (and some other browsers) switch the file access API off: say how to turn it on, copy only on request.
+      noFileAccess();
+      return;
     } else if (!h) {
       // No file access API: hand over a copy instead.
       if (isXo()) return saveXopp();
@@ -1892,7 +1921,7 @@ function showAiPane(name) {
   for (const p of ["chat", "search", "web", "settings"]) $("#ai-" + p).hidden = p !== name;
   $$(".ai-tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
   $("#ai-model-line").hidden = name === "web" || (!UI.chat && !UI.search);
-  if (name === "settings") fillSettings();
+  if (name === "settings") { fillSettings(); renderFolders(); }
   if (name === "web" && !document.body.classList.contains("no-ai")) loadWebSite(false);
 }
 
