@@ -35,6 +35,18 @@ const tauriD = T?.core?.invoke ? {
   onDrop(fn) {
     T.event.listen("tauri://drag-drop", (e) => fn(e.payload?.paths || []));
   },
+  /** Files opened from the file manager while this window runs ("tab" mode hands them here). */
+  onOpenPaths(fn) {
+    T.event.listen("open-paths", (e) => fn(e.payload || []));
+  },
+  /** Where new PDFs open: "tab", "window" or "replace" (kept for the next launch too). */
+  setOpenMode(mode) {
+    return T.core.invoke("set_open_mode", { mode });
+  },
+  /** Opens the PDFs in a new window. */
+  newWindow(paths) {
+    return T.core.invoke("new_window", { paths });
+  },
   openExternal(url) {
     return T.core.invoke("open_external", { url });
   },

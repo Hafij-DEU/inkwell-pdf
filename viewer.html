@@ -46,6 +46,7 @@
   <div class="group">
     <button class="tb" id="btn-sidebar" title="Page previews (F9)"><svg><use href="#i-sidebar"/></svg></button>
     <button class="tb" id="btn-open" title="Open PDF or .xopp (Ctrl+O)"><svg><use href="#i-open"/></svg></button>
+    <button class="tb caret" id="btn-open-more" title="Recent files" aria-haspopup="menu"><svg><use href="#i-down"/></svg></button>
     <button class="tb" id="btn-save" title="Save the PDF with your ink (Ctrl+S)" disabled><svg><use href="#i-save"/></svg></button>
     <button class="tb caret" id="btn-more" title="Save as, autosave, export" aria-haspopup="menu" disabled><svg><use href="#i-down"/></svg></button>
     <button class="tb autosave off" id="btn-autosave" title="Autosave" aria-pressed="false" disabled><svg><use href="#i-autosave"/></svg></button>
@@ -110,6 +111,8 @@
   </div>
   <button class="tb ai-toggle" id="btn-ai" title="AI sidebar (Ctrl+J)"><svg><use href="#i-ai"/></svg><span>AI</span></button>
 </header>
+
+<nav id="tabs" role="tablist" aria-label="Open PDFs" hidden></nav>
 
 <div id="main">
   <aside id="thumbs" aria-label="Page previews"></aside>
@@ -251,6 +254,21 @@
   <input id="font-search" type="search" placeholder="Search fonts" aria-label="Search fonts" autocomplete="off" spellcheck="false">
   <div id="font-list" class="font-list" role="listbox" aria-label="Fonts"></div>
   <button type="button" id="font-local" hidden>Show all fonts on this computer…</button>
+</div>
+<div id="open-menu" class="menu" role="menu" hidden>
+  <button role="menuitem" data-m="open">Open…<kbd>Ctrl+O</kbd></button>
+  <hr>
+  <div class="menu-label" id="recent-label">Recent</div>
+  <div id="recent-menu" class="recent-menu"></div>
+  <div class="menu-label" id="recent-empty" hidden>No recent files yet</div>
+  <button role="menuitem" data-m="clear-recent" id="menu-clear-recent">Clear recent list</button>
+  <div id="open-mode-wrap" hidden>
+    <hr>
+    <div class="menu-label">Open more PDFs in</div>
+    <label class="menu-check"><input type="radio" name="open-mode" value="tab"> New tab</label>
+    <label class="menu-check"><input type="radio" name="open-mode" value="window"> New window</label>
+    <label class="menu-check"><input type="radio" name="open-mode" value="replace"> This view (close the current PDF)</label>
+  </div>
 </div>
 <div id="save-menu" class="menu" role="menu" hidden>
   <div class="menu-label">Save ink into</div>

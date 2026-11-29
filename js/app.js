@@ -6,7 +6,7 @@ import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, fontStack
 import { sanitizeHtml, htmlToText, textToHtml, noteHtml } from "./richtext.js";
 import { renderMarkdown } from "./md.js";
 import * as AI from "./ai.js";
-import { D, fileUrl, baseName } from "./desktop.js";
+import { D, fileUrl, urlPath, baseName } from "./desktop.js";
 import { initFontPicker } from "./fonts.js";
 
 const PDFJS = new URL("../vendor/pdfjs/", import.meta.url).href;
@@ -162,13 +162,19 @@ let pendingXopp = null;
 
 async function openEntries(entries) {
   if (!entries.length) return;
-  const pdfE = entries.find((e) => /\.pdf$/i.test(e.file.name) || e.file.type === "application/pdf");
+  const pdfs = entries.filter((e) => /\.pdf$/i.test(e.file.name) || e.file.type === "application/pdf");
+  const pdfE = pdfs[0];
   const xoppE = entries.find((e) => /\.xopp$/i.test(e.file.name));
+  // Desktop app: several PDFs at once open as tabs or windows (not in "this view" mode).
+  if (DESK && pdfs.length > 1 && !xoppE && openMode !== "replace") {
+    for (const e of pdfs) if (e.path) await openLocal(fileUrl(e.path));
+    return;
+  }
   try {
     let xopp = null;
     if (xoppE) xopp = await parseXopp(new Uint8Array(await xoppE.file.arrayBuffer()));
     if (pdfE) {
-      if (pdfE.path) { if (!(await openUrl(fileUrl(pdfE.path)))) return; }
+      if (pdfE.path) { if (!(await openLocal(fileUrl(pdfE.path), { keepHere: !!xoppE }))) return; }
       else await loadPdf(new Uint8Array(await pdfE.file.arrayBuffer()), pdfE.file.name, { handle: pdfE.handle });
       if (xopp || pendingXopp) {
         applyXopp(xopp || pendingXopp);
@@ -343,7 +349,7 @@ async function openRecent(r) {
         return loadPdf(new Uint8Array(await f.arrayBuffer()), f.name, { handle: r.handle });
       }
     }
-    if (r.url) return openUrl(r.url);
+    if (r.url) return r.url.startsWith("file:") ? openLocal(r.url) : openUrl(r.url);
     toast("Open the file again with Open — your notes come back automatically.", 5000);
   } catch (e) {
     toast("Could not reopen: " + (e.message || e), 5000);
@@ -351,10 +357,7 @@ async function openRecent(r) {
 }
 
 async function showRecent() {
-  let list = [];
-  try { list = await P.idbAll("recent"); } catch { /* no IDB */ }
-  list.sort((a, b) => b.opened - a.opened);
-  list = list.slice(0, 8);
+  const list = await recentList(8);
   $("#recent-wrap").hidden = !list.length;
   const ul = $("#recent");
   ul.replaceChildren(...list.map((r) => {
@@ -369,6 +372,168 @@ async function showRecent() {
     li.append(b, s);
     return li;
   }));
+}
+
+// ---------------------------------------------------------------- tabs and windows (desktop app)
+// Each tab is a local PDF. Switching tabs reopens that file: ink is saved before leaving
+// (and kept in Inkwell's storage), the page you were on comes back; undo history starts fresh.
+const DESK = !!D && !D.android;
+const tabs = []; // { url, name }
+let tabIdx = -1;
+let openMode = "tab"; // "tab" | "window" | "replace"
+
+/** Opens a local PDF (file:// URL) the way the user chose: new tab, new window, or in place of this one. */
+async function openLocal(url, { keepHere = false } = {}) {
+  if (!DESK) return openUrl(url);
+  const have = tabs.findIndex((t) => t.url === url);
+  if (have >= 0) return switchTab(have);
+  if (S.pdf && !keepHere && openMode === "window") {
+    try { await D.newWindow([urlPath(url)]); } catch (e) { toast("Could not open a new window: " + (e.message || e), 6000); }
+    return false;
+  }
+  if (S.pdf && !keepHere && openMode === "tab") {
+    tabs.splice(tabIdx + 1, 0, { url, name: baseName(urlPath(url)) });
+    return switchTab(tabIdx + 1, true);
+  }
+  const ok = await openUrl(url);
+  if (ok) {
+    const t = { url, name: baseName(urlPath(url)) };
+    if (tabIdx < 0) { tabs.push(t); tabIdx = tabs.length - 1; } else tabs[tabIdx] = t;
+    renderTabs();
+  }
+  return ok;
+}
+
+async function switchTab(i, isNew = false) {
+  if (i === tabIdx && S.pdf) return true;
+  const prev = tabIdx;
+  tabIdx = i;
+  renderTabs();
+  const ok = await openUrl(tabs[i].url);
+  if (!ok) {
+    if (isNew) tabs.splice(i, 1);
+    tabIdx = Math.min(prev, tabs.length - 1);
+    renderTabs();
+    if (!S.pdf && tabIdx >= 0) await openUrl(tabs[tabIdx].url);
+  }
+  return ok;
+}
+
+async function closeTab(i) {
+  if (i < 0 || i >= tabs.length) return;
+  if (i !== tabIdx) {
+    tabs.splice(i, 1);
+    if (i < tabIdx) tabIdx--;
+    renderTabs();
+    return;
+  }
+  await flushSave();
+  tabs.splice(i, 1);
+  tabIdx = -1;
+  if (tabs.length) await switchTab(Math.min(i, tabs.length - 1));
+  else { closeDoc(); showWelcome(); renderTabs(); }
+}
+
+function renderTabs() {
+  const bar = $("#tabs");
+  bar.hidden = tabs.length < 2;
+  bar.replaceChildren(...tabs.map((t, i) => {
+    const tab = document.createElement("div");
+    tab.className = "tab" + (i === tabIdx ? " active" : "");
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(i === tabIdx));
+    tab.title = urlPath(t.url);
+    const name = document.createElement("button");
+    name.className = "tab-name";
+    name.textContent = t.name;
+    name.onclick = () => switchTab(i);
+    const x = document.createElement("button");
+    x.className = "tab-close";
+    x.title = "Close tab (Ctrl+W)";
+    x.setAttribute("aria-label", "Close " + t.name);
+    x.innerHTML = '<svg><use href="#i-close"/></svg>';
+    x.onclick = () => closeTab(i);
+    tab.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); closeTab(i); } };
+    tab.append(name, x);
+    return tab;
+  }));
+  bar.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+/** No document open: the start screen again. */
+function showWelcome() {
+  document.title = "Inkwell PDF";
+  $("#welcome").hidden = false;
+  for (const id of ["#btn-save", "#btn-more", "#btn-autosave", "#btn-image", "#btn-addpage", "#page-num", "#find-input"]) $(id).disabled = true;
+  $("#page-num").value = "–";
+  $("#page-count").textContent = "/ –";
+  showRecent();
+}
+
+function setOpenMode(mode) {
+  openMode = ["tab", "window", "replace"].includes(mode) ? mode : "tab";
+  setSetting("open.mode", openMode);
+  D?.setOpenMode?.(openMode).catch(() => {});
+}
+
+// ---- Open menu: recent files, and where new PDFs open
+async function recentList(n = 12) {
+  let list = [];
+  try { list = await P.idbAll("recent"); } catch { /* no IDB */ }
+  const cleared = +(await P.getSetting("recent.clearedAt", 0)) || 0;
+  return list.filter((r) => r && (r.opened || 0) > cleared && (r.url || r.handle)).sort((a, b) => b.opened - a.opened).slice(0, n);
+}
+
+async function showOpenMenu(anchor) {
+  const menu = $("#open-menu");
+  const list = await recentList();
+  const box = $("#recent-menu");
+  box.replaceChildren(...list.map((r) => {
+    const b = document.createElement("button");
+    b.setAttribute("role", "menuitem");
+    b.className = "recent-item";
+    const where = r.url?.startsWith("file:") ? urlPath(r.url).replace(/\/[^/]*$/, "") : r.url ? new URL(r.url).host : "";
+    const name = document.createElement("span");
+    name.className = "recent-name";
+    name.textContent = r.name;
+    const sub = document.createElement("small");
+    sub.textContent = [where, new Date(r.opened).toLocaleDateString()].filter(Boolean).join(" · ");
+    b.append(name, sub);
+    b.title = r.url?.startsWith("file:") ? urlPath(r.url) : r.url || r.name;
+    b.onclick = () => { menu.hidden = true; openRecent(r); };
+    if (DESK && r.url?.startsWith("file:")) {
+      D.size(urlPath(r.url)).then((n) => { if (n == null) { b.disabled = true; sub.textContent = "Not found · " + sub.textContent; } }).catch(() => {});
+    }
+    return b;
+  }));
+  $("#recent-label").hidden = !list.length;
+  $("#recent-empty").hidden = !!list.length;
+  $("#menu-clear-recent").hidden = !list.length;
+  $$('input[name="open-mode"]').forEach((x) => (x.checked = x.value === openMode));
+  const r = anchor.getBoundingClientRect();
+  menu.hidden = false;
+  menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.left)) + "px";
+  menu.style.top = r.bottom + 4 + "px";
+}
+
+function initOpenMenu() {
+  const menu = $("#open-menu");
+  $("#btn-open-more").onclick = (e) => {
+    e.stopPropagation();
+    if (!menu.hidden) { menu.hidden = true; return; }
+    showOpenMenu(e.currentTarget);
+  };
+  menu.addEventListener("click", (e) => {
+    const m = e.target.closest("[data-m]")?.dataset.m;
+    if (!m) return;
+    menu.hidden = true;
+    if (m === "open") $("#btn-open").click();
+    else if (m === "clear-recent") { setSetting("recent.clearedAt", Date.now()); showRecent(); toast("Recent list cleared."); }
+  });
+  $$('input[name="open-mode"]').forEach((x) => (x.onchange = () => x.checked && setOpenMode(x.value)));
+  $("#open-mode-wrap").hidden = !DESK;
+  document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest?.("#open-menu, #btn-open-more")) menu.hidden = true; });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.hidden = true; });
 }
 
 // ---------------------------------------------------------------- document
@@ -490,6 +655,7 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
   updateUndoButtons();
   viewer.scrollTop = 0;
   restorePos();
+  ensureFit(); // the scroll bar and panels settle after the first layout
   onScroll();
   restoreWebChat();
   aiResetChat();
@@ -499,8 +665,34 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
 
 function fitScale() {
   const maxW = Math.max(...S.vp1.map((v) => v.width), 1);
-  const avail = viewer.clientWidth - 32 - 16;
+  // offsetWidth does not change when the scroll bar appears, so the fit stays the same before and after
+  // (32 = page padding, 24 = room for the scroll bar).
+  const avail = viewer.offsetWidth - 32 - 24;
   return Math.max(0.25, Math.min(4, avail / maxW));
+}
+
+/** Pages narrower than the view never scroll sideways (a popup or a text drag can push the view;
+ *  the page then looked cut off on one side until the next zoom). */
+let keepT = 0;
+function keepPagesInView() {
+  clearTimeout(keepT);
+  keepT = setTimeout(() => {
+    if (!viewer.scrollLeft || !S.pdf) return;
+    const widest = Math.max(...S.pages.map((st) => st.el.offsetWidth), 0);
+    if (widest + 32 <= viewer.clientWidth) viewer.scrollLeft = 0;
+  }, 150);
+}
+
+/** Fit width: make the page match the view again. Safe to call often (it waits for things to settle). */
+let fitT = 0;
+function ensureFit() {
+  clearTimeout(fitT);
+  fitT = setTimeout(() => {
+    if (!S.fit || !S.pdf) return;
+    const s = fitScale();
+    if (Math.abs(s - S.scale) > 0.001) applyScale(s);
+    else if (viewer.scrollLeft) viewer.scrollLeft = 0;
+  }, 120);
 }
 
 let io = null, tio = null;
@@ -609,6 +801,7 @@ function applyScale(scale, keepPosition = true) {
   else { const c = zs.querySelector('[value="custom"]'); c.textContent = Math.round(scale * 100) + "%"; zs.value = "custom"; }
   if (before) restoreAnchor(before);
   S.pages.forEach((st, i) => { if (st.visible) renderPage(i); });
+  placeWeb(); // the AI web view sits over the side panel: keep it exactly there
   setSetting("zoom", S.fit ? "fit" : scale);
 }
 
@@ -3231,11 +3424,11 @@ function wire() {
     zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
   }, { passive: false });
   watchPinch();
-  let resizeT;
-  new ResizeObserver(() => {
-    clearTimeout(resizeT);
-    resizeT = setTimeout(() => { if (S.fit && S.pdf) { const s = fitScale(); if (Math.abs(s - S.scale) > 0.01) applyScale(s); } }, 150);
-  }).observe(viewer);
+  // The view changes size with the window, the side panels and the tab bar; scrolling also re-checks,
+  // so a fit that was measured while the layout was still moving corrects itself.
+  new ResizeObserver(ensureFit).observe(viewer);
+  window.addEventListener("resize", ensureFit);
+  viewer.addEventListener("scroll", () => { if (S.fit) ensureFit(); else keepPagesInView(); }, { passive: true });
 
   // find
   const fi = $("#find-input");
@@ -3411,6 +3604,12 @@ function wire() {
     if (mod) {
       const k = e.key.toLowerCase();
       if (k === "o") { e.preventDefault(); $("#btn-open").click(); }
+      else if (DESK && k === "w" && tabs.length) { e.preventDefault(); closeTab(tabIdx); }
+      else if (DESK && (k === "tab" || k === "pagedown" || k === "pageup") && tabs.length > 1) {
+        e.preventDefault();
+        const back = k === "pageup" || (k === "tab" && e.shiftKey);
+        switchTab((tabIdx + (back ? -1 : 1) + tabs.length) % tabs.length);
+      }
       else if (k === "s") { e.preventDefault(); if (e.altKey) saveXopp(); else if (e.shiftKey) saveAs(); else saveToFile(true); }
       else if (k === "e") { e.preventDefault(); exportPdf(); }
       else if (k === "j") { e.preventDefault(); $("#btn-ai").click(); }
@@ -3482,6 +3681,7 @@ async function init() {
     $("#web-open").title = "Open this chat in your web browser";
     watchWeb();
     D.onDrop(async (paths) => openEntries(await pathEntries(paths)));
+    D.onOpenPaths?.(async (paths) => openEntries(await pathEntries(paths)));
     // Links in AI answers and comments open in the browser.
     document.addEventListener("click", (e) => {
       const a = e.target.closest?.("a[href^='http']");
@@ -3497,6 +3697,8 @@ async function init() {
   syncHlFadeUi();
   await loadAiSettings();
   aiResetChat();
+  initOpenMenu();
+  if (DESK) setOpenMode(await P.getSetting("open.mode", "tab"));
   showRecent();
   const file = new URLSearchParams(location.search).get("file");
   if (file) openUrl(file);

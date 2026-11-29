@@ -117,6 +117,10 @@ fn write_file(request: Request<'_>) -> Result<(), String> {
 /// PDFs given on the command line (file manager "Open with").
 #[tauri::command]
 fn startup_files() -> Vec<String> {
+    arg_files()
+}
+
+fn arg_files() -> Vec<String> {
     std::env::args()
         .skip(1)
         .filter(|a| !a.starts_with('-'))
@@ -128,6 +132,118 @@ fn startup_files() -> Vec<String> {
         })
         .filter(|a| checked(a).is_ok())
         .collect()
+}
+
+// ---- Several PDFs: tabs in one window, or one window each ----
+// The page keeps the choice ("tab", "window" or "replace") in a small file, because a new launch must know it
+// before any window exists. In "tab" mode a launch hands its files to the running window and quits.
+
+/// Set for windows opened by "New window", so they never hand their file to another window.
+const NEW_WINDOW_ENV: &str = "INKWELL_NEW_WINDOW";
+
+fn open_mode_file() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("inkwell-pdf").join("open-mode"))
+}
+
+fn open_mode() -> String {
+    open_mode_file()
+        .and_then(|f| fs::read_to_string(f).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| s == "tab" || s == "window" || s == "replace")
+        .unwrap_or_else(|| "tab".into())
+}
+
+#[tauri::command]
+fn set_open_mode(mode: String) -> Result<(), String> {
+    if !matches!(mode.as_str(), "tab" | "window" | "replace") {
+        return Err("unknown mode".into());
+    }
+    let f = open_mode_file().ok_or("no config folder")?;
+    if let Some(dir) = f.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    fs::write(&f, mode).map_err(|e| e.to_string())
+}
+
+/// Opens the PDFs in a new window of their own.
+#[tauri::command]
+fn new_window(paths: Vec<String>) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let paths: Vec<String> = paths.into_iter().filter(|p| checked(p).is_ok()).collect();
+    std::process::Command::new(exe)
+        .args(&paths)
+        .env(NEW_WINDOW_ENV, "1")
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn socket_path() -> Option<PathBuf> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    Some(dir.join("inkwell-pdf.sock"))
+}
+
+/// "tab" mode: give the files to the running window. True when it took them (this launch then quits).
+#[cfg(unix)]
+fn hand_to_running(files: &[String]) -> bool {
+    use std::os::unix::net::UnixStream;
+    // A launch without files (app menu) is a new, empty window.
+    if files.is_empty() || std::env::var_os(NEW_WINDOW_ENV).is_some() || open_mode() != "tab" {
+        return false;
+    }
+    let Some(sock) = socket_path() else { return false };
+    match UnixStream::connect(&sock) {
+        Ok(mut s) => s.write_all(files.join("\n").as_bytes()).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// The first window listens for files from later launches and opens them as tabs.
+#[cfg(unix)]
+fn listen_for_files(app: AppHandle) {
+    use std::io::Read;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    if std::env::var_os(NEW_WINDOW_ENV).is_some() {
+        return;
+    }
+    let Some(sock) = socket_path() else { return };
+    if UnixStream::connect(&sock).is_ok() {
+        return; // another window already listens
+    }
+    let _ = fs::remove_file(&sock); // left over from a crash
+    let Ok(listener) = UnixListener::bind(&sock) else { return };
+    app.manage(SocketFile(sock));
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let mut conn = conn;
+            let mut text = String::new();
+            if conn.read_to_string(&mut text).is_err() {
+                continue;
+            }
+            let files: Vec<String> = text.lines().filter(|p| checked(p).is_ok()).map(String::from).collect();
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+            if !files.is_empty() {
+                let _ = app.emit("open-paths", files);
+            }
+        }
+    });
+}
+
+/// Removes the socket when the app quits.
+#[cfg(unix)]
+struct SocketFile(PathBuf);
+#[cfg(unix)]
+impl Drop for SocketFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 /// Web links open in the default browser.
@@ -333,13 +449,24 @@ async fn web_eval(app: AppHandle, js: String) -> Result<String, String> {
 }
 
 fn main() {
+    #[cfg(unix)]
+    if hand_to_running(&arg_files()) {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            #[cfg(unix)]
+            listen_for_files(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             read_file,
             file_size,
             write_file,
             startup_files,
+            set_open_mode,
+            new_window,
             open_external,
             list_fonts,
             font_file,
