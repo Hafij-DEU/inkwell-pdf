@@ -1142,7 +1142,8 @@ function attachInk(canvas, i) {
     S.editing?.commit();
     // Drawing never keeps focus in a text box, so tool shortcut keys keep working.
     if (document.activeElement?.matches?.("input, textarea")) document.activeElement.blur();
-    const tool = S.tool;
+    // Stylus eraser end, or the barrel button held down: erase, whatever the tool is.
+    const tool = e.pointerType === "pen" && (e.buttons & 32 || e.buttons & 2) ? "eraser" : S.tool;
     if (tool === "note") {
       e.preventDefault();
       const [x, y] = pdfPoint(canvas, e);
@@ -1205,7 +1206,7 @@ function attachInk(canvas, i) {
       viewer.scrollTop = panning.st - (e.clientY - panning.y);
       return;
     }
-    if (S.tool === "move") {
+    if (S.tool === "move" && !erasing) {
       const [x, y] = pdfPoint(canvas, e);
       if (moving) {
         const it = moving.it;
@@ -3439,7 +3440,12 @@ async function init() {
   UI.search = await P.getSetting("ui.searchTab", true);
   if (D) {
     document.body.classList.add("desktop");
-    if (D.android) document.body.classList.add("android");
+    if (D.android) {
+      document.body.classList.add("android");
+      // The toolbar wraps onto more lines here; panels below it follow its real height.
+      const tb = $("#toolbar");
+      new ResizeObserver(() => document.documentElement.style.setProperty("--tb-h", tb.offsetHeight + "px")).observe(tb);
+    }
     $("#web-open").textContent = "Open in browser";
     $("#web-open").title = "Open this chat in your web browser";
     watchWeb();

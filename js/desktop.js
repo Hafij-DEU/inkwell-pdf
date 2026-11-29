@@ -70,11 +70,12 @@ const tauriD = T?.core?.invoke ? {
 const A = globalThis.InkwellAndroid;
 let seq = 0;
 const waiting = new Map();
-const call = (fn, ...args) => new Promise((res, rej) => {
-  const id = "c" + ++seq;
+/** A[fn](id, ...args); Java answers later with __inkwellA.done(id, ok, value). */
+const callAs = (id, fn, ...args) => new Promise((res, rej) => {
   waiting.set(id, { res, rej });
   try { A[fn](id, ...args); } catch (e) { waiting.delete(id); rej(e); }
 });
+const call = (fn, ...args) => callAs("c" + ++seq, fn, ...args);
 const handlers = { drop: null, save: null };
 if (A) {
   globalThis.__inkwellA = {
@@ -109,7 +110,7 @@ const androidD = A ? {
     A.writeBegin(id);
     const CH = 3 * 1024 * 1024;
     for (let i = 0; i < u8.length; i += CH) A.writeChunk(id, b64(u8.subarray(i, i + CH)));
-    await call("writeCommit", id, path, expectSize == null ? "" : String(expectSize));
+    await callAs(id, "writeCommit", path, expectSize == null ? "" : String(expectSize));
   },
   size(path) {
     const n = A.size(path);

@@ -43,6 +43,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   overflow-x: auto; scrollbar-width: none;
 }
 #toolbar::-webkit-scrollbar { display: none; }
+/* Android app: every button visible, on as many lines as it takes. */
+body.android #toolbar { height: auto; min-height: 46px; flex-wrap: wrap; overflow: visible; padding: 4px 8px; row-gap: 2px; }
+body.android #toolbar .spacer { display: none; }
 .group { display: flex; align-items: center; gap: 2px; flex: none; }
 .sep { width: 1px; height: 24px; background: var(--border); margin: 0 4px; flex: none; }
 .spacer { flex: 1; min-width: 8px; }
