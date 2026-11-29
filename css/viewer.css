@@ -334,3 +334,7 @@ body.tool-note .page > canvas.ink { cursor: copy; }
 .note-body th { background: rgba(0,0,0,.05); }
 .note-body a[href] { color: #1a56c4; }
 .note-body hr { border: 0; border-top: 1px solid rgba(0,0,0,.2); }
+
+/* desktop app (Tauri): no Web tab, no browser-only save settings */
+body.desktop .ext-only { display: none !important; }
+body:not(.desktop) .desktop-only { display: none !important; }

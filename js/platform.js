@@ -1,6 +1,8 @@
 // Thin layer over browser APIs so the same code runs as an extension page,
 // as a plain web page (tests) and later inside a Tauri window.
 
+import { D, urlPath } from "./desktop.js";
+
 const hasChrome = typeof chrome !== "undefined" && !!chrome.storage?.local;
 
 export const isExtension = hasChrome;
@@ -99,6 +101,7 @@ export async function fileSchemeAllowed() {
 
 /** Fetch bytes of a URL. file:// needs XHR (fetch refuses that scheme). */
 export function fetchBytes(url) {
+  if (url.startsWith("file:") && D) return D.read(urlPath(url));
   if (url.startsWith("file:")) {
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();

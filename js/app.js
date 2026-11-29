@@ -6,6 +6,7 @@ import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, FONT_STAC
 import { sanitizeHtml, htmlToText, textToHtml, noteHtml } from "./richtext.js";
 import { renderMarkdown } from "./md.js";
 import * as AI from "./ai.js";
+import { D, fileUrl, baseName } from "./desktop.js";
 
 const PDFJS = new URL("../vendor/pdfjs/", import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs";
@@ -77,8 +78,11 @@ const hexToRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 2
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const itemsOf = (i) => { if (!S.items.has(i)) S.items.set(i, []); return S.items.get(i); };
 const dpr = () => window.devicePixelRatio || 1;
+/** Web links open in the browser (the desktop app has no tabs). */
+const openLink = (url) => (D ? D.openExternal(url).catch(() => {}) : window.open(url, "_blank", "noopener"));
 
 function download(bytes, name, type) {
+  if (D) { saveBytes(bytes, name, type, name.split(".").pop() || "pdf"); return; }
   const url = URL.createObjectURL(new Blob([bytes], { type }));
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
   document.body.append(a);
@@ -88,6 +92,17 @@ function download(bytes, name, type) {
 }
 
 async function saveBytes(bytes, name, type, ext) {
+  if (D) {
+    try {
+      const path = await D.pickSave(name, ext, localPath() ? "/" + localPath().join("/") : null);
+      if (!path) return null;
+      await D.write(path, bytes instanceof Uint8Array ? bytes : new Uint8Array(await new Response(bytes).arrayBuffer()));
+      return baseName(path);
+    } catch (e) {
+      toast("Could not save: " + (e.message || e), 6000);
+      return null;
+    }
+  }
   if (window.showSaveFilePicker) {
     try {
       const h = await showSaveFilePicker({ suggestedName: name, types: [{ description: ext.toUpperCase(), accept: { [type]: ["." + ext] } }] });
@@ -105,7 +120,21 @@ async function saveBytes(bytes, name, type, ext) {
 }
 
 // ---------------------------------------------------------------- opening
+/** Desktop: entries for paths (PDFs are read later through their file:// address). */
+async function pathEntries(paths) {
+  const out = [];
+  for (const p of paths) {
+    if (/\.xopp$/i.test(p)) out.push({ file: new File([await D.read(p)], baseName(p)), handle: null, path: p });
+    else if (/\.pdf$/i.test(p)) out.push({ file: { name: baseName(p), type: "application/pdf" }, handle: null, path: p });
+  }
+  return out;
+}
+
 async function pickFiles() {
+  if (D) {
+    try { return await pathEntries(await D.pickOpen()); }
+    catch (e) { toast("Could not open: " + (e.message || e), 6000); return []; }
+  }
   if (window.showOpenFilePicker) {
     try {
       const hs = await showOpenFilePicker({
@@ -135,7 +164,8 @@ async function openEntries(entries) {
     let xopp = null;
     if (xoppE) xopp = await parseXopp(new Uint8Array(await xoppE.file.arrayBuffer()));
     if (pdfE) {
-      await loadPdf(new Uint8Array(await pdfE.file.arrayBuffer()), pdfE.file.name, { handle: pdfE.handle });
+      if (pdfE.path) { if (!(await openUrl(fileUrl(pdfE.path)))) return; }
+      else await loadPdf(new Uint8Array(await pdfE.file.arrayBuffer()), pdfE.file.name, { handle: pdfE.handle });
       if (xopp || pendingXopp) {
         applyXopp(xopp || pendingXopp);
         if (xoppE?.handle) setXoppHandle(xoppE.handle);
@@ -202,15 +232,17 @@ async function openUrl(url) {
       });
       return;
     }
-    toast("Downloading PDF…", 60000);
+    toast(url.startsWith("file:") ? "Opening…" : "Downloading PDF…", 60000);
     const bytes = await P.fetchBytes(url);
     $("#toast").hidden = true;
     const name = decodeURIComponent(new URL(url).pathname.split("/").pop() || "document.pdf");
     await loadPdf(bytes, name, { url });
     detectSiblingXopp(url);
+    return true;
   } catch (e) {
     console.error(e);
     toast("Could not open the PDF: " + (e.message || e), 7000);
+    return false;
   }
 }
 
@@ -846,7 +878,7 @@ function openNote(i, item, isNew = false) {
   // Links in a comment open in a new tab with Ctrl/Cmd+click (a plain click edits).
   ed.addEventListener("click", (e) => {
     const a = e.target.closest("a[href]");
-    if (a && (e.ctrlKey || e.metaKey)) { e.preventDefault(); window.open(a.href, "_blank", "noopener"); }
+    if (a && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openLink(a.href); }
   });
   let done = false;
   const close = (del = false) => {
@@ -1463,6 +1495,7 @@ function nativeCall(msg, ms = 20000) {
 }
 /** Is the save helper installed? fresh: ask again (after an install) instead of the remembered answer. */
 async function nativeAvailable(fresh) {
+  if (D) return true;
   if (!globalThis.chrome?.runtime?.connectNative) return false;
   if (nAvail !== null && !fresh) return nAvail;
   nAvail = await nativeCall({ op: "ping" }, 3000).then((r) => !!r.ok, () => false);
@@ -1476,6 +1509,13 @@ function b64(u8) {
 }
 /** Write bytes to path through the helper. expectSize: refuse if the file on disk is no longer that size. */
 async function nativeWrite(path, bytes, expectSize) {
+  if (D) {
+    try { await D.write(path, bytes, expectSize ?? null); return { ok: true }; }
+    catch (e) {
+      if (String(e).includes("changed on disk")) throw new Error(`${baseName(path)} was changed by another program since Inkwell opened it. Reopen it, then save (your ink is kept).`);
+      throw new Error(String(e?.message || e));
+    }
+  }
   const id = "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const ok = (r) => {
     if (r.ok) return r;
@@ -1779,6 +1819,24 @@ async function pickSaveHandle() {
 
 async function saveAs() {
   if (!S.pdf) return;
+  if (D) {
+    if (S.file.saving) { toast("Still saving, try again in a moment."); return; }
+    const cur = localPath() ? "/" + localPath().join("/") : null;
+    const xo = isXo();
+    const path = await D.pickSave(xo ? S.name.replace(/\.pdf$/i, "") + ".xopp" : S.name, xo ? "xopp" : "pdf", cur).catch(() => null);
+    if (!path) return;
+    if (xo) { S.xoppHandle = nativeHandle(path); S.xoppFound = { name: baseName(path) }; }
+    else {
+      S.handle = nativeHandle(path);
+      S.name = baseName(path);
+      S.url = fileUrl(path);
+      S.diskSize = null; // a new file (or one the user chose to replace)
+      document.title = `${S.name} – Inkwell PDF`;
+      P.idbPut("recent", S.fp, { ...(S.recent || {}), fp: S.fp, name: S.name, opened: Date.now(), pages: S.pdf.numPages, handle: null, url: S.url }).catch(() => {});
+    }
+    S.file.mode = "on";
+    return saveToFile(true);
+  }
   if (!window.showSaveFilePicker) {
     if (isXo()) return saveXopp();
     const W = await import("./export.js");
@@ -2375,6 +2433,7 @@ async function sendToWebSoon(text) {
 // ---- Web AI tab: Gemini / ChatGPT website in a frame, with the user's own login ----
 let webSeq = 0;
 function loadWebSite(force) {
+  if (D) return;
   const f = $("#web-frame");
   const site = $("#web-site").value;
   if (!force && f.dataset.site === site) return;
@@ -2392,6 +2451,7 @@ function webChatFor(site) {
 }
 /** After a PDF opens: show the chat that was open with it last time (if the Web tab is already loaded). */
 function restoreWebChat() {
+  if (D) return;
   const f = $("#web-frame");
   if (!f.dataset.site) return;
   const want = webChatFor(f.dataset.site);
@@ -3183,6 +3243,20 @@ async function init() {
   window.addEventListener("message", rememberWebChat);
   UI.chat = await P.getSetting("ui.chatTab", true);
   UI.search = await P.getSetting("ui.searchTab", true);
+  if (D) {
+    // Desktop app: no Web tab, so Chat and AI search are always there.
+    document.body.classList.add("desktop");
+    UI.chat = UI.search = true;
+    aiPane = "chat";
+    D.onDrop(async (paths) => openEntries(await pathEntries(paths)));
+    // Links in AI answers and comments open in the browser.
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest?.("a[href^='http']");
+      if (!a || a.closest(".note-body[contenteditable='true']")) return;
+      e.preventDefault();
+      openLink(a.href);
+    }, true);
+  }
   setAiOpen(await P.getSetting("ui.ai", true));
   applyAiTabs();
   setTool(await P.getSetting("tool", "pen"));
@@ -3193,6 +3267,7 @@ async function init() {
   showRecent();
   const file = new URLSearchParams(location.search).get("file");
   if (file) openUrl(file);
+  else if (D) D.startupFiles().then(async (f) => f.length && openEntries(await pathEntries(f))).catch(() => {});
 }
 
 init();

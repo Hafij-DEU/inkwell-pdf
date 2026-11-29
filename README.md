@@ -1,6 +1,15 @@
-# Inkwell PDF (browser extension)
+# Inkwell PDF (browser extension and desktop app)
 
 Xournal++-style PDF annotator for Chrome, Brave and Edge with an AI sidebar (OpenRouter or any OpenAI-compatible server).
+
+## Desktop app (Linux .deb)
+The same editor as its own app, no browser needed. Download `inkwell-pdf_<version>_amd64.deb` from the latest release and install it:
+
+```bash
+sudo apt install ./inkwell-pdf_0.7.0_amd64.deb
+```
+
+Open PDFs with **Open**, by dropping them on the window, or with "Open with Inkwell PDF" in the file manager. Save (Ctrl+S) and autosave write straight into the PDF wherever it is. The sidebar has Chat and AI search (API key); the Web tab is only in the extension. Source: `desktop/` (Tauri 2), built on GitHub Actions (`.github/workflows/desktop.yml`).
 
 ## Install (unpacked)
 With [App Hub](https://github.com/Hafij-DEU/Application-hub): install **Inkwell PDF** in My Apps ▸ Browser extensions. It unpacks the latest release into `~/Documents/Inkwell PDF Browser Extension` and keeps that folder up to date.
