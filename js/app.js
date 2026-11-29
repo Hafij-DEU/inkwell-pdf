@@ -80,6 +80,8 @@ const hexToRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 2
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const itemsOf = (i) => { if (!S.items.has(i)) S.items.set(i, []); return S.items.get(i); };
 const dpr = () => window.devicePixelRatio || 1;
+// WebKit (the Linux desktop app), not Chrome/Chromium or the Android WebView.
+const WEBKIT = /AppleWebKit/.test(navigator.userAgent) && !/Chrom(e|ium)\//.test(navigator.userAgent);
 /** Web links open in the browser (the desktop app has no tabs). */
 const openLink = (url) => (D ? D.openExternal(url).catch(() => {}) : window.open(url, "_blank", "noopener"));
 
@@ -416,6 +418,9 @@ function openDoc(bytes) {
     iccUrl: PDFJS + "iccs/",
     isEvalSupported: false,
     enableXfa: false,
+    // WebKit sometimes paints whole lines of loaded-font text at the wrong place (seen on the desktop app);
+    // drawing the glyphs as paths avoids it.
+    disableFontFace: WEBKIT,
   });
   task.onPassword = (update, reason) => {
     const p = prompt(reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD ? "Wrong password. Try again:" : "This PDF is protected. Password:");
@@ -849,7 +854,7 @@ function drawInk(i, extra = null) {
 
 // WebKit (the Linux desktop app) ignores CSS mix-blend-mode on canvases, so full-strength highlights
 // would hide the text under them. There the page is multiplied into the highlight layer instead.
-const BAKE_HL = /AppleWebKit/.test(navigator.userAgent) && !/Chrom(e|ium)\//.test(navigator.userAgent);
+const BAKE_HL = WEBKIT;
 if (BAKE_HL) document.documentElement.classList.add("hl-baked");
 let bakeMask = null;
 function bakeHl(st, items, k) {
