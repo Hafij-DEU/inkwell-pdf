@@ -251,6 +251,8 @@ details[open] { display: flex; flex-direction: column; gap: 8px; }
 /* selection bar */
 #selbar { position: fixed; z-index: 20; display: flex; gap: 4px; background: var(--text); color: var(--bg); border-radius: 12px; padding: 5px 6px; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
 #selbar[hidden] { display: none; }
+#selbar .sel-mark { padding: 0 10px; font-weight: 600; font-size: 16px; }
+#selbar .sel-mark.sep { border-left: 1px solid rgba(127,127,127,.5); border-radius: 0 8px 8px 0; margin-left: 4px; }
 #selbar button { border: 0; background: none; color: inherit; min-height: 38px; padding: 0 14px; border-radius: 8px; cursor: pointer; font-size: 14.5px; }
 #selbar button:hover { background: rgba(127,127,127,.35); }
 #selbar { align-items: center; flex-wrap: wrap; max-width: calc(100vw - 16px); box-sizing: border-box; }

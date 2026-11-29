@@ -1875,6 +1875,50 @@ function stepFind(d, absolute = null) {
   }
 }
 
+// ---------------------------------------------------------------- text selection guard
+// Same fix as pdf.js's own viewer: while selecting, put the text layer's invisible endOfContent block
+// right after the selection's moving end. Without it Chrome/Brave jump to unrelated text whenever the
+// pointer crosses a gap between text pieces, so the selection grabs extra lines and blocks.
+function initSelectionGuard() {
+  const layers = () => document.querySelectorAll(".textLayer");
+  const reset = (layer) => {
+    const end = layer.querySelector(":scope .endOfContent");
+    if (end) { layer.append(end); end.style.width = ""; end.style.height = ""; }
+    layer.classList.remove("selecting");
+  };
+  let down = false, prev = null;
+  document.addEventListener("pointerdown", () => { down = true; });
+  document.addEventListener("pointerup", () => { down = false; layers().forEach(reset); });
+  window.addEventListener("blur", () => { down = false; layers().forEach(reset); });
+  document.addEventListener("keyup", () => { if (!down) layers().forEach(reset); });
+  document.addEventListener("selectionchange", () => {
+    const sel = document.getSelection();
+    if (!sel.rangeCount) { layers().forEach(reset); prev = null; return; }
+    const range = sel.getRangeAt(0);
+    for (const layer of layers()) {
+      if (range.intersectsNode(layer)) layer.classList.add("selecting");
+      else reset(layer);
+    }
+    const moveStart = prev && (range.compareBoundaryPoints(Range.END_TO_END, prev) === 0 || range.compareBoundaryPoints(Range.START_TO_END, prev) === 0);
+    let anchor = moveStart ? range.startContainer : range.endContainer;
+    if (anchor.nodeType === Node.TEXT_NODE) anchor = anchor.parentNode;
+    if (!moveStart && range.endOffset === 0) {
+      do {
+        while (anchor && !anchor.previousSibling) anchor = anchor.parentNode;
+        anchor = anchor?.previousSibling;
+      } while (anchor && !anchor.childNodes.length);
+    }
+    const layer = anchor?.parentElement?.closest(".textLayer");
+    const end = layer?.querySelector(":scope .endOfContent");
+    if (end && anchor !== end) {
+      end.style.width = layer.style.width;
+      end.style.height = layer.style.height;
+      anchor.parentElement.insertBefore(end, moveStart ? anchor : anchor.nextSibling);
+    }
+    prev = range.cloneRange();
+  });
+}
+
 // ---------------------------------------------------------------- selection bar
 let selInfo = null;
 function selectionInfo() {
@@ -1957,6 +2001,33 @@ function removeSelHighlights() {
 function undoOp(op) {
   if (S.undo[S.undo.length - 1] === op) undo();
   else toast("Other changes came after it: use Ctrl+Z to step back.");
+}
+
+/** Underline or strike through the selected text (pen colour), like Xournal++'s text popup. */
+function lineSelection(kind) {
+  if (!selInfo) return;
+  const ops = [];
+  const color = [...hexToRgb(S.color.pen), 1];
+  for (const { i, x0, x1, y0, y1 } of selPageRects()) {
+    const h = y1 - y0;
+    const y = kind === "strike" ? y0 + h * 0.55 : y0 + h * 0.9;
+    const item = { type: "stroke", tool: "pen", color, width: Math.max(0.8, h * 0.07), pts: [x0, y, x1, y], pr: null };
+    itemsOf(i).push(item);
+    ops.push({ t: "add", page: i, item });
+  }
+  if (ops.length) {
+    const op = { t: "multi", ops };
+    pushOp(op);
+    toastAction(kind === "strike" ? "Struck through." : "Underlined.", "Undo", () => undoOp(op), 6000);
+  }
+  getSelection().removeAllRanges();
+  hideSelbar();
+}
+
+async function copySelection() {
+  if (!selInfo) return;
+  try { await navigator.clipboard.writeText(selInfo.text); toast("Copied."); }
+  catch { document.execCommand("copy") ? toast("Copied.") : toast("Could not copy: press Ctrl+C."); }
 }
 
 function highlightSelection() {
@@ -2639,6 +2710,7 @@ function wire() {
   $("#find-prev").onclick = () => stepFind(-1);
 
   // selection
+  initSelectionGuard();
   document.addEventListener("mouseup", (e) => {
     if (S.tool !== "select" || e.target.closest("#selbar, #ai, #toolbar")) return;
     setTimeout(showSelbar, 0);
@@ -2658,13 +2730,16 @@ function wire() {
     if (keptSel) { selInfo = keptSel; keptSel = null; highlightSelection(); }
   });
   $("#selbar").addEventListener("click", (e) => {
-    const a = e.target.dataset.a;
+    const btn = e.target.closest("[data-a]");
+    const a = btn?.dataset.a;
     if (!a || !selInfo) return;
     const q = { text: selInfo.text.slice(0, 4000), page: selInfo.page };
+    if (a === "copy") { copySelection(); return; }
     hideSelbar();
+    if (a === "underline" || a === "strike") return lineSelection(a);
     if (a === "unhighlight") return removeSelHighlights();
     if (a === "highlight") {
-      const c = e.target.dataset.c;
+      const c = btn.dataset.c;
       if (c) { S.color.highlighter = c; P.setSetting("colors", S.color); syncColorUi(); }
       return highlightSelection();
     }

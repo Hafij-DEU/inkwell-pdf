@@ -255,6 +255,7 @@
 </div>
 
 <div id="selbar" hidden>
+  <button data-a="copy" title="Copy the text" aria-label="Copy">Copy</button>
   <button data-a="ask">Ask AI</button>
   <button data-a="explain">Explain</button>
   <button data-a="translate">Translate</button>
@@ -265,6 +266,8 @@
   <button class="hl-dot" data-a="highlight" data-c="#ff8ad8" style="--c:#ff8ad8" title="Highlight pink" aria-label="Highlight pink"></button>
   <button class="hl-dot" data-a="highlight" data-c="#ffad4d" style="--c:#ffad4d" title="Highlight orange" aria-label="Highlight orange"></button>
   <label class="hl-dot hl-custom" id="hl-custom-dot" title="Highlight in any colour"><input type="color" id="hl-custom" value="#ffd800" aria-label="Highlight in any colour"></label>
+  <button class="sel-mark sep" data-a="underline" title="Underline (pen colour)" aria-label="Underline"><u>U</u></button>
+  <button class="sel-mark" data-a="strike" title="Strike through (pen colour)" aria-label="Strike through"><s>S</s></button>
   <button data-a="unhighlight" id="sel-unhl" title="Remove the highlights under the selected text" hidden>Remove highlight</button>
 </div>
 <div id="toast" role="status" hidden></div>
