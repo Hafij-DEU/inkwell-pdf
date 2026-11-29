@@ -3,6 +3,7 @@ import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import * as P from "./platform.js";
 import { parseXopp, buildXopp, buildXoppXml } from "./xopp.js";
 import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, FONT_STACK, translateItem, geometry, onImageLoad, NOTE_SIZE } from "./ink.js";
+import { sanitizeHtml, htmlToText, textToHtml, noteHtml } from "./richtext.js";
 import { renderMarkdown } from "./md.js";
 import * as AI from "./ai.js";
 
@@ -338,6 +339,7 @@ async function showRecent() {
 function closeDoc() {
   S.editing?.commit();
   notePop?.close();
+  hideNotePeek(true);
   io?.disconnect();
   tio?.disconnect();
   S.task?.destroy();
@@ -560,6 +562,7 @@ function applyScale(scale, keepPosition = true) {
     if (st.rendered) { sizeInk(i); drawInk(i); }
   });
   notePop?.place();
+  hideNotePeek(true);
   const zs = $("#zoom");
   const match = [...zs.options].find((o) => +o.value && Math.abs(+o.value - scale) < 0.001);
   if (S.fit) zs.value = "fit";
@@ -757,7 +760,7 @@ function drawInk(i, extra = null) {
 // ---------------------------------------------------------------- comments (sticky notes)
 let notePop = null, noteClosed = null;
 
-/** Clickable spots over the comment icons (hover shows the text, click opens it). */
+/** Clickable spots over the comment icons: hover shows the comment, click opens it for editing. */
 function syncNoteHits(i) {
   const st = S.pages[i];
   if (!st) return;
@@ -766,39 +769,85 @@ function syncNoteHits(i) {
     if (it.type !== "note") continue;
     const b = document.createElement("button");
     b.className = "note-hit";
-    b.title = it.text || "Comment";
     b.setAttribute("aria-label", "Comment: " + (it.text || ""));
     Object.assign(b.style, { left: it.x * S.scale + "px", top: it.y * S.scale + "px", width: NOTE_SIZE * S.scale + "px", height: NOTE_SIZE * S.scale + "px" });
     b.addEventListener("pointerdown", (e) => {
       e.preventDefault(); e.stopPropagation();
+      hideNotePeek(true);
       if (noteClosed?.item === it && Date.now() - noteClosed.t < 400) return; // this click closed it
       openNote(i, it);
     });
+    b.addEventListener("pointerenter", () => showNotePeek(i, it));
+    b.addEventListener("pointerleave", () => hideNotePeek());
     st.el.append(b);
   }
+}
+
+/** Put a comment box next to its icon, inside the page when it can be. */
+function placeNoteBox(box, i, item) {
+  const k = S.scale, pw = S.vp1[i].width * k, ph = S.vp1[i].height * k, w = box.offsetWidth, h = box.offsetHeight;
+  let left = (item.x + NOTE_SIZE + 4) * k;
+  if (left + w > pw) left = Math.max(0, item.x * k - w - 4);
+  box.style.left = left + "px";
+  box.style.top = Math.max(0, Math.min(item.y * k, ph - h - 4)) + "px";
+}
+
+// Read-only preview while the mouse is over a comment icon (the mouse can move into it to scroll).
+let notePeek = null, peekTimer = 0;
+function showNotePeek(i, it) {
+  clearTimeout(peekTimer);
+  if (notePop?.item === it) return;
+  if (notePeek?.item === it) return;
+  hideNotePeek(true);
+  const box = document.createElement("div");
+  box.className = "note-pop note-peek";
+  const body = document.createElement("div");
+  body.className = "note-body";
+  body.innerHTML = sanitizeHtml(noteHtml(it));
+  box.append(body);
+  box.addEventListener("pointerenter", () => clearTimeout(peekTimer));
+  box.addEventListener("pointerleave", () => hideNotePeek());
+  S.pages[i].el.append(box);
+  placeNoteBox(box, i, it);
+  notePeek = { item: it, box };
+}
+function hideNotePeek(now = false) {
+  clearTimeout(peekTimer);
+  const go = () => { notePeek?.box.remove(); notePeek = null; };
+  if (now) go(); else peekTimer = setTimeout(go, 250);
 }
 
 /** Open the comment box for a note; isNew: the note was just placed (dropped again if left empty). */
 function openNote(i, item, isNew = false) {
   S.editing?.commit();
   notePop?.close();
+  hideNotePeek(true);
   if (S.sel) select(null, null);
   const st = S.pages[i];
   const list = itemsOf(i);
   if (isNew) { list.push(item); drawInk(i); }
   const box = document.createElement("div");
   box.className = "note-pop";
-  box.innerHTML = '<div class="note-head"><span>Comment</span><button type="button" data-n="del" title="Delete this comment">Delete</button><button type="button" data-n="ok" title="Close (Esc)">Done</button></div><textarea placeholder="Write a comment…" aria-label="Comment"></textarea>';
-  const ta = box.querySelector("textarea");
-  const before = item.text || "";
-  ta.value = before;
-  const place = () => {
-    const k = S.scale, pw = S.vp1[i].width * k, w = box.offsetWidth || 240;
-    let left = (item.x + NOTE_SIZE + 4) * k;
-    if (left + w > pw) left = Math.max(0, item.x * k - w - 4);
-    box.style.left = left + "px";
-    box.style.top = Math.max(0, item.y * k) + "px";
-  };
+  box.innerHTML = '<div class="note-head"><span>Comment</span><button type="button" data-n="del" title="Delete this comment">Delete</button><button type="button" data-n="ok" title="Close (Esc)">Done</button></div><div class="note-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Comment" data-ph="Write or paste a comment…"></div>';
+  const ed = box.querySelector(".note-body");
+  const before = { text: item.text || "", html: item.html };
+  ed.innerHTML = sanitizeHtml(noteHtml(item));
+  const place = () => placeNoteBox(box, i, item);
+  // Paste keeps the formatting (cleaned); plain text keeps its line breaks.
+  ed.addEventListener("paste", (e) => {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    e.preventDefault();
+    const html = dt.getData("text/html");
+    const clean = html ? sanitizeHtml(html) : textToHtml(dt.getData("text/plain"));
+    if (clean) document.execCommand("insertHTML", false, clean);
+  });
+  ed.addEventListener("input", () => place());
+  // Links in a comment open in a new tab with Ctrl/Cmd+click (a plain click edits).
+  ed.addEventListener("click", (e) => {
+    const a = e.target.closest("a[href]");
+    if (a && (e.ctrlKey || e.metaKey)) { e.preventDefault(); window.open(a.href, "_blank", "noopener"); }
+  });
   let done = false;
   const close = (del = false) => {
     if (done) return;
@@ -807,24 +856,26 @@ function openNote(i, item, isNew = false) {
     if (notePop?.item === item) notePop = null;
     noteClosed = { item, t: Date.now() };
     setTimeout(() => { syncTextUi(); syncColorUi(); }, 0);
-    const text = ta.value.replace(/\s+$/, "");
+    let html = sanitizeHtml(ed.innerHTML);
+    const text = htmlToText(html);
+    if (!text) html = "";
     const k = list.indexOf(item);
     if (isNew) {
-      if (text && !del) { item.text = text; pushOp({ t: "add", page: i, item }); }
+      if (text && !del) { Object.assign(item, { text, html }); pushOp({ t: "add", page: i, item }); }
       else { if (k >= 0) list.splice(k, 1); drawInk(i); }
     } else if (del || !text) {
-      item.text = before;
+      Object.assign(item, before);
       if (k >= 0) { list.splice(k, 1); pushOp({ t: "remove", page: i, list: [[k, item]] }); }
-    } else if (text !== before) {
-      item.text = text;
-      pushOp({ t: "edit", page: i, item, before: { text: before }, after: { text } });
+    } else if (html !== sanitizeHtml(noteHtml(before))) {
+      Object.assign(item, { text, html });
+      pushOp({ t: "edit", page: i, item, before, after: { text, html } });
     } else drawInk(i);
   };
   box.addEventListener("click", (e) => {
     const n = e.target.closest("[data-n]")?.dataset.n;
     if (n) close(n === "del");
   });
-  ta.addEventListener("keydown", (ev) => {
+  ed.addEventListener("keydown", (ev) => {
     ev.stopPropagation();
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") { ev.preventDefault(); close(); saveToFile(true); return; }
     if (ev.key === "Escape" || (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey))) { ev.preventDefault(); close(); }
@@ -834,8 +885,17 @@ function openNote(i, item, isNew = false) {
   notePop = { page: i, item, close, place };
   syncTextUi();
   syncColorUi();
-  ta.focus();
-  setTimeout(() => { if (!done && document.activeElement !== ta) ta.focus(); }, 0);
+  const focus = () => {
+    ed.focus();
+    const r = document.createRange();
+    r.selectNodeContents(ed);
+    r.collapse(false);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  };
+  focus();
+  setTimeout(() => { if (!done && document.activeElement !== ed) focus(); }, 0);
 }
 
 /** The comment the colour buttons act on: the open one, else the one picked with Move. */

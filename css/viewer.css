@@ -304,11 +304,33 @@ details[open] { display: flex; flex-direction: column; gap: 8px; }
 body:is(.tool-pen, .tool-highlighter, .tool-eraser, .tool-move) .note-hit { pointer-events: none; }
 body.tool-note .page > canvas.ink { cursor: copy; }
 .note-pop {
-  position: absolute; z-index: 8; width: 240px; display: flex; flex-direction: column; gap: 6px; padding: 8px;
+  position: absolute; z-index: 8; width: max-content; min-width: 220px; max-width: min(460px, 90vw); display: flex; flex-direction: column; gap: 6px; padding: 8px;
   background: #fffbe0; color: #222; border: 1px solid rgba(0,0,0,.2); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
 }
+.note-pop.note-peek { z-index: 9; min-width: 0; padding: 6px 8px; }
 .note-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
 .note-head span { flex: 1; }
 .note-head button { font: inherit; font-weight: 500; padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(0,0,0,.2); background: #fff; color: #222; cursor: pointer; }
 .note-head button[data-n="del"]:hover { color: #c62828; border-color: #c62828; }
-.note-pop textarea { min-height: 90px; resize: vertical; font: 13px/1.4 system-ui, sans-serif; padding: 6px; border-radius: 6px; border: 1px solid rgba(0,0,0,.2); background: #fff; color: #222; }
+/* The box grows with the comment, then scrolls. */
+.note-body {
+  min-height: 1.4em; max-height: min(360px, 60vh); overflow: auto; overscroll-behavior: contain;
+  font: 13px/1.45 system-ui, sans-serif; color: #222; overflow-wrap: anywhere; user-select: text; cursor: text;
+}
+.note-pop:not(.note-peek) .note-body { min-height: 70px; padding: 6px; border-radius: 6px; border: 1px solid rgba(0,0,0,.2); background: #fff; outline: none; }
+.note-pop:not(.note-peek) .note-body:focus { border-color: #d4a800; box-shadow: 0 0 0 2px rgba(212,168,0,.25); }
+.note-body:empty::before { content: attr(data-ph); color: #888; }
+.note-body > :first-child { margin-top: 0; }
+.note-body > :last-child { margin-bottom: 0; }
+.note-body :is(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, h5, h6) { margin: .4em 0; }
+.note-body :is(ul, ol) { padding-left: 1.4em; }
+.note-body :is(h1, h2, h3, h4, h5, h6) { line-height: 1.25; }
+.note-body h1 { font-size: 1.4em; } .note-body h2 { font-size: 1.25em; } .note-body h3 { font-size: 1.1em; } .note-body :is(h4, h5, h6) { font-size: 1em; }
+.note-body blockquote { border-left: 3px solid #d4a800; padding-left: .6em; color: #444; }
+.note-body :is(pre, code, kbd) { font-family: ui-monospace, monospace; font-size: .92em; background: rgba(0,0,0,.06); border-radius: 4px; }
+.note-body pre { padding: 6px; white-space: pre-wrap; }
+.note-body table { border-collapse: collapse; }
+.note-body :is(td, th) { border: 1px solid rgba(0,0,0,.25); padding: 2px 6px; vertical-align: top; }
+.note-body th { background: rgba(0,0,0,.05); }
+.note-body a[href] { color: #1a56c4; }
+.note-body hr { border: 0; border-top: 1px solid rgba(0,0,0,.2); }
