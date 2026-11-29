@@ -1,0 +1,90 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing comes from the environment so the keystore never lives in the repo
+// (same key as the old Inkwell app, so this installs over it as an update).
+def releaseStore = System.getenv('INKWELL_KEYSTORE')
+
+// The web app (viewer.html, js, css, vendor, icons) lives at the top of the repo; copy it into the APK.
+abstract class CopyWebTask extends DefaultTask {
+    @InputFiles abstract ConfigurableFileCollection getWebFiles()
+    @Internal File webRoot
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+
+    @TaskAction void run() {
+        def out = new File(outputDir.get().asFile, 'web')
+        project.delete(outputDir.get().asFile)
+        def root = webRoot
+        project.copy {
+            from(root) {
+                include 'viewer.html', 'css/**', 'js/**', 'vendor/**', 'icons/**'
+                exclude '**/*.map'
+            }
+            into out
+        }
+        project.copy {
+            from new File(root, 'desktop/src-tauri/src/web-bridge.js')
+            into out
+        }
+    }
+}
+
+def copyWeb = tasks.register('copyWeb', CopyWebTask) {
+    webRoot = rootProject.file('..')
+    webFiles.from(fileTree(webRoot) {
+        include 'viewer.html', 'css/**', 'js/**', 'vendor/**', 'icons/**', 'desktop/src-tauri/src/web-bridge.js'
+        exclude '**/*.map'
+    })
+    outputDir = layout.buildDirectory.dir('generated/webassets')
+}
+
+android {
+    namespace 'com.hafij.inkwell'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.hafij.inkwell'
+        minSdk 26
+        targetSdk 35
+        versionCode 702
+        versionName '0.7.2'
+    }
+
+    signingConfigs {
+        release {
+            if (releaseStore) {
+                storeFile file(releaseStore)
+                storePassword System.getenv('INKWELL_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('INKWELL_KEY_ALIAS')
+                keyPassword System.getenv('INKWELL_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (releaseStore) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    androidResources {
+        noCompress 'pdf'
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(copyWeb, { it.outputDir })
+    }
+}

@@ -619,6 +619,60 @@ function restoreAnchor(a) {
   viewer.scrollLeft = a.x * pagesEl.scrollWidth;
 }
 
+// Touch screens: two fingers pinch to zoom (around the fingers) and drag to scroll.
+function watchPinch() {
+  const touches = new Map();
+  let pinch = null, hold = false;
+  const two = () => {
+    const [a, b] = [...touches.values()];
+    return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 };
+  };
+  const zoomAt = (scale, g) => {
+    if (Math.abs(scale - S.scale) < 0.005) return;
+    const r = viewer.getBoundingClientRect();
+    const fx = g.x - r.left, fy = g.y - r.top;
+    const cx = viewer.scrollLeft + fx, cy = viewer.scrollTop + fy, k = scale / S.scale;
+    S.fit = false;
+    applyScale(Math.round(scale * 100) / 100, false);
+    viewer.scrollLeft = cx * k - fx;
+    viewer.scrollTop = cy * k - fy;
+  };
+  const stop = (e) => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); };
+  viewer.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch") return;
+    touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (hold) return stop(e);
+    if (touches.size !== 2 || !S.pdf) return;
+    document.querySelectorAll(".page > canvas.ink").forEach((c) => c._abortTouch?.());
+    pinch = { ...two(), scale: S.scale, want: S.scale, t: 0 };
+    hold = true;
+    stop(e);
+  }, true);
+  viewer.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "touch" || !touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (!hold) return;
+    stop(e);
+    if (!pinch || touches.size < 2) return;
+    const g = two();
+    viewer.scrollLeft -= g.x - pinch.x;
+    viewer.scrollTop -= g.y - pinch.y;
+    pinch.x = g.x; pinch.y = g.y;
+    pinch.want = Math.max(0.25, Math.min(5, pinch.scale * g.d / pinch.d));
+    const now = performance.now();
+    if (now - pinch.t > 180 && Math.abs(pinch.want - S.scale) / S.scale > 0.02) { pinch.t = now; zoomAt(pinch.want, g); }
+  }, true);
+  const up = (e) => {
+    if (e.pointerType !== "touch" || !touches.has(e.pointerId)) return;
+    if (pinch && touches.size === 2) { zoomAt(pinch.want, two()); pinch = null; }
+    touches.delete(e.pointerId);
+    if (hold) stop(e);
+    if (!touches.size) hold = false; // the other finger stays a scroll/zoom gesture until it lifts
+  };
+  viewer.addEventListener("pointerup", up, true);
+  viewer.addEventListener("pointercancel", up, true);
+}
+
 function zoomBy(f) {
   S.fit = false;
   applyScale(Math.max(0.25, Math.min(5, Math.round(S.scale * f * 100) / 100)));
@@ -785,10 +839,48 @@ function drawInk(i, extra = null) {
     c.clearRect(0, 0, c.canvas.width, c.canvas.height);
     c.setTransform(k, 0, 0, k, 0, 0);
   }
-  for (const it of S.items.get(i) || []) if (!it._editing) drawItem(isHl(it) ? hctx : ctx, it);
-  if (extra) drawItem(isHl(extra) ? hctx : ctx, extra);
+  const hls = [];
+  for (const it of S.items.get(i) || []) if (!it._editing) { if (isHl(it)) hls.push(it); drawItem(isHl(it) ? hctx : ctx, it); }
+  if (extra) { if (isHl(extra)) hls.push(extra); drawItem(isHl(extra) ? hctx : ctx, extra); }
+  if (BAKE_HL && hls.length) bakeHl(st, hls, k);
   if (S.sel?.page === i) drawSelection(ctx, S.sel.item);
   syncNoteHits(i);
+}
+
+// WebKit (the Linux desktop app) ignores CSS mix-blend-mode on canvases, so full-strength highlights
+// would hide the text under them. There the page is multiplied into the highlight layer instead.
+const BAKE_HL = /AppleWebKit/.test(navigator.userAgent) && !/Chrom(e|ium)\//.test(navigator.userAgent);
+if (BAKE_HL) document.documentElement.classList.add("hl-baked");
+let bakeMask = null;
+function bakeHl(st, items, k) {
+  const src = st.pdfCanvas, hl = st.hl;
+  if (!src?.width || !hl.width) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const it of items) {
+    const r = it.width / 2 + 2;
+    for (let j = 0; j < it.pts.length; j += 2) {
+      x0 = Math.min(x0, it.pts[j] - r); x1 = Math.max(x1, it.pts[j] + r);
+      y0 = Math.min(y0, it.pts[j + 1] - r); y1 = Math.max(y1, it.pts[j + 1] + r);
+    }
+  }
+  const x = Math.max(0, Math.floor(x0 * k)), y = Math.max(0, Math.floor(y0 * k));
+  const w = Math.min(hl.width, Math.ceil(x1 * k)) - x, h = Math.min(hl.height, Math.ceil(y1 * k)) - y;
+  if (!(w > 0 && h > 0)) return;
+  bakeMask ||= document.createElement("canvas");
+  if (bakeMask.width < w || bakeMask.height < h) { bakeMask.width = Math.max(bakeMask.width, w); bakeMask.height = Math.max(bakeMask.height, h); }
+  const m = bakeMask.getContext("2d");
+  m.clearRect(0, 0, w, h);
+  m.drawImage(hl, x, y, w, h, 0, 0, w, h); // the highlight shapes, kept as a mask
+  const c = hl.getContext("2d");
+  const sx = src.width / hl.width, sy = src.height / hl.height;
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.beginPath(); c.rect(x, y, w, h); c.clip();
+  c.globalCompositeOperation = "multiply";
+  c.drawImage(src, x * sx, y * sy, w * sx, h * sy, x, y, w, h);
+  c.globalCompositeOperation = "destination-in";
+  c.drawImage(bakeMask, 0, 0, w, h, x, y, w, h);
+  c.restore();
 }
 
 // ---------------------------------------------------------------- comments (sticky notes)
@@ -1020,6 +1112,7 @@ function attachInk(canvas, i) {
     raf = 0;
     if (!stroke) return;
     const st = S.pages[i];
+    if (BAKE_HL && isHl(stroke)) { drawInk(i, stroke); return; }
     const layer = isHl(stroke) ? st.hl : st.ink;
     const ctx = layer.getContext("2d");
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1201,6 +1294,12 @@ function attachInk(canvas, i) {
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
   canvas.addEventListener("lostpointercapture", end);
+  // A second finger turns the touch into pinch zoom: drop what the first finger started.
+  canvas._abortTouch = () => {
+    if (stroke) { cancelAnimationFrame(raf); raf = 0; stroke = null; base = null; drawInk(i); }
+    if (boxing) { boxing.el?.remove(); boxing = null; }
+    end();
+  };
 }
 
 function eraseAt(i, e, op) {
@@ -3117,6 +3216,7 @@ function wire() {
     e.preventDefault();
     zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
   }, { passive: false });
+  watchPinch();
   let resizeT;
   new ResizeObserver(() => {
     clearTimeout(resizeT);
@@ -3339,6 +3439,7 @@ async function init() {
   UI.search = await P.getSetting("ui.searchTab", true);
   if (D) {
     document.body.classList.add("desktop");
+    if (D.android) document.body.classList.add("android");
     $("#web-open").textContent = "Open in browser";
     $("#web-open").title = "Open this chat in your web browser";
     watchWeb();

@@ -3,7 +3,7 @@
 
 const T = globalThis.__TAURI__;
 
-export const D = T?.core?.invoke ? {
+const tauriD = T?.core?.invoke ? {
   /** Bytes of a .pdf/.xopp file. */
   async read(path) {
     return new Uint8Array(await T.core.invoke("read_file", { path }));
@@ -64,6 +64,82 @@ export const D = T?.core?.invoke ? {
     T.event.listen("web-save", () => fn());
   },
 } : null;
+
+// ---- Android app (com.hafij.inkwell): the same calls through the Java bridge "InkwellAndroid".
+// Files are Android documents; their paths look like /saf/<encoded address>/<name>.pdf.
+const A = globalThis.InkwellAndroid;
+let seq = 0;
+const waiting = new Map();
+const call = (fn, ...args) => new Promise((res, rej) => {
+  const id = "c" + ++seq;
+  waiting.set(id, { res, rej });
+  try { A[fn](id, ...args); } catch (e) { waiting.delete(id); rej(e); }
+});
+const handlers = { drop: null, save: null };
+if (A) {
+  globalThis.__inkwellA = {
+    done(id, ok, value) {
+      const w = waiting.get(id);
+      if (!w) return;
+      waiting.delete(id);
+      if (ok) w.res(value); else w.rej(new Error(String(value)));
+    },
+    drop(paths) { handlers.drop?.(paths || []); },
+    save() { handlers.save?.(); },
+  };
+}
+const b64 = (u8) => {
+  let s = "";
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+const px = (r) => { const k = globalThis.devicePixelRatio || 1; return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * k)); };
+
+const androidD = A ? {
+  android: true,
+  async read(path) {
+    const r = await fetch("/__file?p=" + encodeURIComponent(path));
+    if (!r.ok) throw new Error(r.status === 404 ? "not found" : "could not read the file");
+    return new Uint8Array(await r.arrayBuffer());
+  },
+  async write(path, bytes, expectSize = null) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const id = "w" + ++seq;
+    A.writeBegin(id);
+    const CH = 3 * 1024 * 1024;
+    for (let i = 0; i < u8.length; i += CH) A.writeChunk(id, b64(u8.subarray(i, i + CH)));
+    await call("writeCommit", id, path, expectSize == null ? "" : String(expectSize));
+  },
+  size(path) {
+    const n = A.size(path);
+    return Promise.resolve(n >= 0 ? n : null);
+  },
+  startupFiles() {
+    return Promise.resolve(JSON.parse(A.startupFiles() || "[]"));
+  },
+  async pickOpen() { return JSON.parse((await call("pickOpen")) || "[]"); },
+  async pickSave(name, ext) { return (await call("pickSave", name, ext)) || null; },
+  onDrop(fn) { handlers.drop = fn; },
+  openExternal(url) { A.openExternal(url); return Promise.resolve(); },
+  listFonts() { return Promise.resolve(JSON.parse(A.listFonts() || "[]")); },
+  async fontFile(family) {
+    try {
+      const r = await fetch("/__font?f=" + encodeURIComponent(family));
+      return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+    } catch { return null; }
+  },
+  // The Java side places the site's view in device pixels.
+  webOpen(url, r) { const q = px(r); A.webOpen(url, q[0], q[1], q[2], q[3]); return Promise.resolve(); },
+  webPlace(r, visible) { const q = px(r); A.webPlace(q[0], q[1], q[2], q[3], !!visible); return Promise.resolve(); },
+  webUrl() { return Promise.resolve(A.webUrl() || null); },
+  async webEval(js) {
+    try { const r = await call("webEval", js); return r ? JSON.parse(r) : null; } catch { return null; }
+  },
+  onWebSave(fn) { handlers.save = fn; },
+} : null;
+
+export const D = tauriD || androidD;
 
 export const fileUrl = (path) => "file://" + path.split("/").map(encodeURIComponent).join("/");
 export const urlPath = (url) => decodeURIComponent(new URL(url).pathname);
