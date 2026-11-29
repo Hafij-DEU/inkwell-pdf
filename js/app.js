@@ -378,7 +378,7 @@ async function showRecent() {
 // Each tab is a local PDF. Switching tabs reopens that file: ink is saved before leaving
 // (and kept in Inkwell's storage), the page you were on comes back; undo history starts fresh.
 const DESK = !!D && !D.android;
-const tabs = []; // { url, name }
+const tabs = []; // { url, name, webId, webShown }
 let tabIdx = -1;
 let openMode = "tab"; // "tab" | "window" | "replace"
 
@@ -392,12 +392,13 @@ async function openLocal(url, { keepHere = false } = {}) {
     return false;
   }
   if (S.pdf && !keepHere && openMode === "tab") {
-    tabs.splice(tabIdx + 1, 0, { url, name: baseName(urlPath(url)) });
+    tabs.splice(tabIdx + 1, 0, { url, name: baseName(urlPath(url)), webId: "web-" + ++webIds });
     return switchTab(tabIdx + 1, true);
   }
   const ok = await openUrl(url);
   if (ok) {
-    const t = { url, name: baseName(urlPath(url)) };
+    // This view: the tab keeps its web view, which then moves to the new PDF's chat.
+    const t = { url, name: baseName(urlPath(url)), webId: tabs[tabIdx]?.webId || curWeb };
     if (tabIdx < 0) { tabs.push(t); tabIdx = tabs.length - 1; } else tabs[tabIdx] = t;
     renderTabs();
   }
@@ -409,29 +410,36 @@ async function switchTab(i, isNew = false) {
   const prev = tabIdx;
   tabIdx = i;
   renderTabs();
-  const ok = await openUrl(tabs[i].url);
-  if (!ok) {
-    if (isNew) tabs.splice(i, 1);
-    tabIdx = Math.min(prev, tabs.length - 1);
-    renderTabs();
-    if (!S.pdf && tabIdx >= 0) await openUrl(tabs[tabIdx].url);
-  }
+  webSwitching = true;
+  let ok;
+  try {
+    await useWeb(tabs[i].webId);
+    ok = await openUrl(tabs[i].url);
+    if (!ok) {
+      const gone = isNew ? tabs.splice(i, 1)[0] : null;
+      tabIdx = Math.min(prev, tabs.length - 1);
+      renderTabs();
+      if (tabIdx >= 0) await useWeb(tabs[tabIdx].webId);
+      if (gone) dropWeb(gone.webId);
+      if (!S.pdf && tabIdx >= 0) await openUrl(tabs[tabIdx].url);
+    }
+  } finally { webSwitching = false; }
   return ok;
 }
 
 async function closeTab(i) {
   if (i < 0 || i >= tabs.length) return;
   if (i !== tabIdx) {
-    tabs.splice(i, 1);
+    dropWeb(tabs.splice(i, 1)[0].webId);
     if (i < tabIdx) tabIdx--;
     renderTabs();
     return;
   }
   await flushSave();
-  tabs.splice(i, 1);
+  const [gone] = tabs.splice(i, 1);
   tabIdx = -1;
-  if (tabs.length) await switchTab(Math.min(i, tabs.length - 1));
-  else { closeDoc(); showWelcome(); renderTabs(); }
+  if (tabs.length) { await switchTab(Math.min(i, tabs.length - 1)); dropWeb(gone.webId); }
+  else { closeDoc(); showWelcome(); renderTabs(); } // the last tab's chat stays open
 }
 
 function renderTabs() {
@@ -474,6 +482,8 @@ function setOpenMode(mode) {
   openMode = ["tab", "window", "replace"].includes(mode) ? mode : "tab";
   setSetting("open.mode", openMode);
   D?.setOpenMode?.(openMode).catch(() => {});
+  $$('input[name="open-mode"]').forEach((x) => (x.checked = x.value === openMode));
+  if ($("#set-open-mode")) $("#set-open-mode").value = openMode;
 }
 
 // ---- Open menu: recent files, and where new PDFs open
@@ -532,6 +542,8 @@ function initOpenMenu() {
   });
   $$('input[name="open-mode"]').forEach((x) => (x.onchange = () => x.checked && setOpenMode(x.value)));
   $("#open-mode-wrap").hidden = !DESK;
+  $("#set-open-row").hidden = !DESK;
+  $("#set-open-mode").onchange = (e) => setOpenMode(e.target.value);
   document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest?.("#open-menu, #btn-open-more")) menu.hidden = true; });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.hidden = true; });
 }
@@ -722,12 +734,18 @@ function buildPages() {
   });
 }
 
+// Memory: each rendered page holds three page-sized canvases (PDF, highlights, ink),
+// tens of MB at high zoom. Keep only a few off-screen ones.
+const KEEP_PAGES = 6;
 function releaseFarPages() {
   const live = S.pages.filter((p) => p.rendered && !p.visible);
-  if (S.pages.filter((p) => p.rendered).length <= 12) return;
+  if (S.pages.filter((p) => p.rendered).length <= KEEP_PAGES) return;
   for (const p of live) {
     p.task?.cancel();
+    if (p.pdfCanvas) p.pdfCanvas.width = p.pdfCanvas.height = 0; // frees the pixels now, not at GC
     p.pdfCanvas?.remove(); p.pdfCanvas = null;
+    const n = S.pages.indexOf(p) + 1;
+    S.pdf?.getPage(n).then((pg) => pg.cleanup()).catch(() => {}); // pdf.js's cached data for the page
     p.textDiv?.remove(); p.textDiv = null;
     p.ink.width = p.ink.height = 0;
     p.hl.width = p.hl.height = 0;
@@ -754,6 +772,7 @@ async function renderPage(i) {
     st.task = task;
     await task.promise;
     if (S.scale !== scale || S.pages[i] !== st) return;
+    if (st.pdfCanvas) st.pdfCanvas.width = st.pdfCanvas.height = 0;
     st.pdfCanvas?.remove();
     st.el.prepend(canvas);
     st.pdfCanvas = canvas;
@@ -2756,23 +2775,54 @@ function loadWebSite(force) {
   const f = $("#web-frame");
   const site = $("#web-site").value;
   if (!force && f.dataset.site === site) return;
+  // Another site: the other tabs move to it too, the next time they are shown.
+  if (f.dataset.site && f.dataset.site !== site) tabs.forEach((t, i) => i !== tabIdx && (t.webShown = false));
   f.dataset.site = site;
+  if (tabs[tabIdx]) tabs[tabIdx].webShown = true;
   delete f.dataset.ready;
   webGo(f.dataset.url = webChatFor(site) || site);
   P.setSetting("web.site", site);
 }
 function webGo(url) {
   if (!D) { $("#web-frame").src = url; return; }
-  webMade = true;
+  webLive.set(curWeb, url);
   D.webOpen(url, $("#web-frame").getBoundingClientRect())
     .catch((e) => toast("Could not open the site: " + e, 5000))
     .finally(() => { webPlaced = ""; placeWeb(); });
 }
 
 // ---- Desktop app: the site is a second web view laid over #web-frame (an empty placeholder) ----
-let webMade = false, webPlaced = "";
+// Desktop tabs: each tab has its own web view (ids "web", "web-2", ...), so switching
+// tabs never reloads a chat. A tab's chat lives until the tab closes (each takes RAM).
+const webLive = new Map(); // id -> address
+let curWeb = "web", webIds = 1, webSwitching = false, webPlaced = "";
+
+/** Show this tab's web view (desktop app). Its chat opens later, in restoreWebChat, if it isn't alive. */
+async function useWeb(id) {
+  if (!DESK || !id) return;
+  curWeb = id;
+  await D.webUse(id).catch(() => {});
+  const f = $("#web-frame");
+  delete f.dataset.ready;
+  if (webLive.has(id)) {
+    const u = webLive.get(id);
+    f.dataset.url = u;
+  } else {
+    delete f.dataset.url;
+    const t = tabs.find((x) => x.webId === id);
+    if (t) t.webShown = false;
+  }
+  webPlaced = "";
+  placeWeb();
+}
+/** Close a tab's web view. */
+function dropWeb(id) {
+  if (!DESK || !id || id === curWeb || !webLive.has(id)) return;
+  webLive.delete(id);
+  D.webClose(id).catch(() => {});
+}
 function placeWeb() {
-  if (!D || !webMade) return;
+  if (!D || !webLive.has(curWeb)) return;
   const f = $("#web-frame"), r = f.getBoundingClientRect();
   const hit = (m) => { const b = m.getBoundingClientRect(); return b.right > r.left && b.left < r.right && b.bottom > r.top && b.top < r.bottom; };
   // Menus of the page would sit under the web view: hide it while one overlaps.
@@ -2804,7 +2854,7 @@ function watchWeb() {
   mo.observe(document.body, { attributes: true, attributeFilter: ["class"] });
   // Which chat is open: these sites change the address without reloading.
   setInterval(async () => {
-    if (webMade && $("#web-frame").dataset.site) { const u = await D.webUrl().catch(() => null); if (u) noteWebUrl(u); }
+    if (!webSwitching && webLive.has(curWeb) && $("#web-frame").dataset.site) { const u = await D.webUrl().catch(() => null); if (u) noteWebUrl(u); }
   }, 1500);
   D.onWebSave(() => saveToFile(true));
 }
@@ -2819,7 +2869,15 @@ function webChatFor(site) {
 function restoreWebChat() {
   const f = $("#web-frame");
   if (!f.dataset.site) return;
-  const want = webChatFor(f.dataset.site);
+  const tab = DESK ? tabs[tabIdx] : null;
+  if (tab?.webShown && webLive.has(curWeb)) return; // this tab's chat is open already: no reload
+  if (tab) tab.webShown = true;
+  let want = webChatFor(f.dataset.site);
+  if (tab && !webLive.has(curWeb) && (tabs.length > 1 || webLive.size)) {
+    // A new web view: this PDF's own chat, else a new chat (not another PDF's).
+    const c = S.fp && webChats[S.fp];
+    want = (c?.site === f.dataset.site && c.url) || f.dataset.site;
+  }
   if (!want || want === f.dataset.url) return;
   delete f.dataset.ready;
   webGo(f.dataset.url = want);
@@ -2841,6 +2899,7 @@ function noteWebUrl(href, always = false) {
   const siteHost = new URL(f.dataset.site).hostname.split(".").slice(-2).join(".");
   if (!u.hostname.endsWith(siteHost) && !(siteHost === "microsoft.com" && /(^|\.)copilot\.com$/.test(u.hostname))) return;
   f.dataset.url = u.href;
+  if (webLive.has(curWeb)) webLive.set(curWeb, u.href);
   const entry = { site: f.dataset.site, url: u.href, t: Date.now() };
   webChats["*"] = entry;
   if (S.fp) webChats[S.fp] = entry;

@@ -47,6 +47,13 @@ const tauriD = T?.core?.invoke ? {
   newWindow(paths) {
     return T.core.invoke("new_window", { paths });
   },
+  /** Each tab has its own web view: show this one (the others stay alive, hidden). */
+  webUse(id) {
+    return T.core.invoke("web_use", { id });
+  },
+  webClose(id) {
+    return T.core.invoke("web_close", { id });
+  },
   openExternal(url) {
     return T.core.invoke("open_external", { url });
   },

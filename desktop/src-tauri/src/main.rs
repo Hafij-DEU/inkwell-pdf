@@ -327,7 +327,58 @@ async fn font_file(family: String, bold: bool, italic: bool) -> Result<Response,
 
 // ---- Web AI panel: the AI website in a second web view laid over the sidebar's Web tab ----
 
-const WEB: &str = "web";
+// One web view per tab ("web", "web-2", ...), so switching tabs never reloads a chat.
+// The page says which one is in use; the others stay hidden but alive.
+static WEB: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn web_id() -> String {
+    let w = WEB.lock().unwrap();
+    if w.is_empty() { "web".into() } else { w.clone() }
+}
+
+fn web_label_ok(id: &str) -> bool {
+    id.starts_with("web") && id.len() < 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// Hide one web view (Linux: the GTK widget in the overlay).
+fn hide_web(wv: &tauri::Webview) {
+    #[cfg(target_os = "linux")]
+    let _ = wv.with_webview(|p| {
+        use gtk::prelude::*;
+        let c: gtk::Widget = p.inner().upcast();
+        c.set_visible(false);
+    });
+    #[cfg(not(target_os = "linux"))]
+    let _ = wv.hide();
+}
+
+/// The tab's web view becomes the panel; the others are hidden (not reloaded, not closed).
+#[tauri::command]
+async fn web_use(app: AppHandle, id: String) -> Result<(), String> {
+    if !web_label_ok(&id) {
+        return Err("bad id".into());
+    }
+    *WEB.lock().unwrap() = id.clone();
+    for (label, wv) in app.webviews() {
+        if label.starts_with("web") && label != id {
+            hide_web(&wv);
+        }
+    }
+    Ok(())
+}
+
+/// A tab closed: its web view goes too.
+#[tauri::command]
+async fn web_close(app: AppHandle, id: String) -> Result<(), String> {
+    if !web_label_ok(&id) {
+        return Err("bad id".into());
+    }
+    if let Some(wv) = app.get_webview(&id) {
+        wv.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 const BRIDGE: &str = include_str!("web-bridge.js");
 
 fn https(url: &str) -> Result<Url, String> {
@@ -346,6 +397,14 @@ fn float_over_main(wv: &tauri::Webview) {
         use gtk::prelude::*;
         let child: gtk::Widget = p.inner().upcast();
         let Some(vbox) = child.parent().and_then(|w| w.downcast::<gtk::Box>().ok()) else { return };
+        // Second and later web views: join the overlay made for the first one.
+        if let Some(ov) = vbox.children().into_iter().find_map(|w| w.downcast::<gtk::Overlay>().ok()) {
+            vbox.remove(&child);
+            ov.add_overlay(&child);
+            child.set_halign(gtk::Align::Start);
+            child.set_valign(gtk::Align::Start);
+            return;
+        }
         let Some(main) = vbox.children().into_iter().find(|w| w != &child) else { return };
         let ov = gtk::Overlay::new();
         vbox.remove(&main);
@@ -363,7 +422,7 @@ fn float_over_main(wv: &tauri::Webview) {
 /// Where the web panel goes (CSS pixels of the main page) and whether it shows.
 #[tauri::command]
 async fn web_place(app: AppHandle, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Result<(), String> {
-    let Some(wv) = app.get_webview(WEB) else { return Ok(()) };
+    let Some(wv) = app.get_webview(&web_id()) else { return Ok(()) };
     let (w, h) = (w.max(1.0), h.max(1.0));
     #[cfg(target_os = "linux")]
     {
@@ -396,12 +455,13 @@ async fn web_place(app: AppHandle, x: f64, y: f64, w: f64, h: f64, visible: bool
 #[tauri::command]
 async fn web_open(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
     let u = https(&url)?;
-    if let Some(wv) = app.get_webview(WEB) {
+    let id = web_id();
+    if let Some(wv) = app.get_webview(&id) {
         wv.navigate(u).map_err(|e| e.to_string())?;
     } else {
         let win = app.get_window("main").ok_or("no window")?;
         let app2 = app.clone();
-        let builder = WebviewBuilder::new(WEB, WebviewUrl::External(u))
+        let builder = WebviewBuilder::new(&id, WebviewUrl::External(u))
             .initialization_script(BRIDGE)
             .on_navigation(move |u| {
                 if u.scheme() == "inkwell" {
@@ -432,13 +492,13 @@ async fn web_open(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -
 /// The page the panel shows now (the chat to reopen next time).
 #[tauri::command]
 async fn web_url(app: AppHandle) -> Option<String> {
-    app.get_webview(WEB)?.url().ok().map(|u| u.to_string())
+    app.get_webview(&web_id())?.url().ok().map(|u| u.to_string())
 }
 
 /// Run one of the bridge calls in the panel's page; returns its result as JSON text.
 #[tauri::command]
 async fn web_eval(app: AppHandle, js: String) -> Result<String, String> {
-    let wv = app.get_webview(WEB).ok_or("the web panel is not open")?;
+    let wv = app.get_webview(&web_id()).ok_or("the web panel is not open")?;
     let (tx, rx) = std::sync::mpsc::channel();
     wv.eval_with_callback(js, move |r| {
         let _ = tx.send(r);
@@ -473,7 +533,9 @@ fn main() {
             web_open,
             web_place,
             web_url,
-            web_eval
+            web_eval,
+            web_use,
+            web_close
         ])
         .run(tauri::generate_context!())
         .expect("error while running Inkwell PDF");
