@@ -1,4 +1,4 @@
-# Inkwell PDF (browser extension and desktop app)
+# Inkwell PDF (browser extension, desktop app and Android app)
 
 Xournal++-style PDF annotator for Chrome, Brave and Edge with an AI sidebar (OpenRouter or any OpenAI-compatible server).
 
@@ -10,6 +10,15 @@ sudo apt install ./inkwell-pdf_0.7.0_amd64.deb
 ```
 
 Open PDFs with **Open**, by dropping them on the window, or with "Open with Inkwell PDF" in the file manager. Save (Ctrl+S) and autosave write straight into the PDF wherever it is. The sidebar has the same Web tab (Gemini, ChatGPT, Claude… signed in right inside the app, with Send PDF / page / selection) plus Chat and AI search (API key). Source: `desktop/` (Tauri 2), built on GitHub Actions (`.github/workflows/desktop.yml`).
+
+## Android app (.apk)
+
+`inkwell-pdf-<version>.apk` on the releases page (package `com.hafij.inkwell`). It replaces the old
+Inkwell app and installs over it. Open a PDF from Files or any app (Open with / Share), or with the
+Open button. Saving and autosave write back into the same file; the `.xopp` notes next to a PDF ask
+once where to go. Pen pressure, stylus eraser (eraser end or side button), two-finger pinch zoom,
+long-press text selection with the highlight bar, and the Web AI panel all work.
+Source: `android/` (plain Java WebView shell; the web app is copied in at build time).
 
 ## Install (unpacked)
 With [App Hub](https://github.com/Hafij-DEU/Application-hub): install **Inkwell PDF** in My Apps ▸ Browser extensions. It unpacks the latest release into `~/Documents/Inkwell PDF Browser Extension` and keeps that folder up to date.
