@@ -297,3 +297,18 @@ details[open] { display: flex; flex-direction: column; gap: 8px; }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 2px; }
 .menu-label { font-size: 11px; color: var(--muted); padding: 6px 10px 2px; }
 #toast .toast-btn { margin-left: 12px; border: 0; border-radius: 6px; padding: 4px 10px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+
+/* comments (sticky notes) */
+.note-hit { position: absolute; z-index: 4; padding: 0; margin: 0; border: 0; background: transparent; cursor: pointer; border-radius: 3px; }
+.note-hit:hover { outline: 2px solid var(--accent); outline-offset: 1px; }
+body:is(.tool-pen, .tool-highlighter, .tool-eraser, .tool-move) .note-hit { pointer-events: none; }
+body.tool-note .page > canvas.ink { cursor: copy; }
+.note-pop {
+  position: absolute; z-index: 8; width: 240px; display: flex; flex-direction: column; gap: 6px; padding: 8px;
+  background: #fffbe0; color: #222; border: 1px solid rgba(0,0,0,.2); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+}
+.note-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+.note-head span { flex: 1; }
+.note-head button { font: inherit; font-weight: 500; padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(0,0,0,.2); background: #fff; color: #222; cursor: pointer; }
+.note-head button[data-n="del"]:hover { color: #c62828; border-color: #c62828; }
+.note-pop textarea { min-height: 90px; resize: vertical; font: 13px/1.4 system-ui, sans-serif; padding: 6px; border-radius: 6px; border: 1px solid rgba(0,0,0,.2); background: #fff; color: #222; }

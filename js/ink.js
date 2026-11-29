@@ -14,6 +14,35 @@ export function drawItem(ctx, it) {
   if (it.type === "stroke") drawStroke(ctx, it);
   else if (it.type === "text") drawText(ctx, it);
   else if (it.type === "image") drawImageItem(ctx, it);
+  else if (it.type === "note") drawNote(ctx, it);
+}
+
+/** Comment (sticky note) icon size in PDF points. */
+export const NOTE_SIZE = 20;
+
+/** Outline of the note icon: a speech bubble, in units of the icon size (0..1). */
+export const NOTE_PATH = [[0.06, 0.06], [0.94, 0.06], [0.94, 0.7], [0.48, 0.7], [0.24, 0.95], [0.28, 0.7], [0.06, 0.7]];
+export const NOTE_LINES = [[0.2, 0.25, 0.8], [0.2, 0.39, 0.8], [0.2, 0.53, 0.6]];
+
+export function drawNote(ctx, it) {
+  const s = NOTE_SIZE;
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  NOTE_PATH.forEach(([u, v], k) => (k ? ctx.lineTo : ctx.moveTo).call(ctx, it.x + u * s, it.y + v * s));
+  ctx.closePath();
+  ctx.fillStyle = rgba(it.color);
+  ctx.fill();
+  ctx.lineWidth = s * 0.05;
+  ctx.strokeStyle = "rgba(0,0,0,.55)";
+  ctx.stroke();
+  ctx.beginPath();
+  for (const [u0, v, u1] of NOTE_LINES) { ctx.moveTo(it.x + u0 * s, it.y + v * s); ctx.lineTo(it.x + u1 * s, it.y + v * s); }
+  ctx.lineWidth = s * 0.06;
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(0,0,0,.6)";
+  ctx.stroke();
+  ctx.restore();
 }
 
 // Decoded images, keyed by data URL. onImageLoad(fn) lets the app redraw when one finishes.
@@ -50,7 +79,7 @@ export function translateItem(it, dx, dy) {
 
 /** Copy of the fields a move/resize changes, for undo. */
 export function geometry(it) {
-  return it.type === "stroke" ? { pts: it.pts.slice() } : it.type === "image" ? { x: it.x, y: it.y, w: it.w, h: it.h }
+  return it.type === "stroke" ? { pts: it.pts.slice() } : it.type === "note" ? { x: it.x, y: it.y } : it.type === "image" ? { x: it.x, y: it.y, w: it.w, h: it.h }
     : { x: it.x, y: it.y, size: it.size, w: it.w };
 }
 
@@ -150,6 +179,7 @@ export function drawText(ctx, it) {
 }
 
 export function itemBounds(it) {
+  if (it.type === "note") return [it.x, it.y, it.x + NOTE_SIZE, it.y + NOTE_SIZE];
   if (it.type === "image") return [it.x, it.y, it.x + it.w, it.y + it.h];
   if (it.type === "stroke") {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -179,7 +209,7 @@ function segDist2(px, py, ax, ay, bx, by) {
 export function hitItem(it, x, y, r) {
   const b = itemBounds(it);
   if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
-  if (it.type === "text" || it.type === "image") return true;
+  if (it.type !== "stroke") return true;
   const p = it.pts;
   const n = p.length / 2;
   for (let i = 0; i < n; i++) {

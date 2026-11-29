@@ -8,11 +8,11 @@
 import {
   PDFDocument, StandardFonts, pushGraphicsState, popGraphicsState,
   concatTransformationMatrix, setLineWidth, setStrokingRgbColor, setFillingRgbColor,
-  setLineCap, setLineJoin, LineCapStyle, LineJoinStyle, moveTo, lineTo, stroke,
+  setLineCap, setLineJoin, LineCapStyle, LineJoinStyle, moveTo, lineTo, stroke, closePath, fillAndStroke,
   setGraphicsState, beginText, endText, setFontAndSize, showText, drawObject,
   PDFName, PDFNumber, PDFArray, PDFDict, PDFString, PDFHexString, AFRelationship,
 } from "../vendor/pdf-lib.esm.min.js";
-import { textLines, textBaselineOffset, itemBounds, FONT_STACK } from "./ink.js";
+import { textLines, textBaselineOffset, itemBounds, FONT_STACK, NOTE_SIZE, NOTE_PATH, NOTE_LINES } from "./ink.js";
 
 export const NOTES_FILE = "inkwell-notes.json";
 const NM_PREFIX = "inkwell:";
@@ -133,6 +133,14 @@ async function itemOps(it, inv, shared, res) {
       ops.push(pushGraphicsState(), concatTransformationMatrix(...inv),
         concatTransformationMatrix(png.w, 0, 0, -png.h, it.x, it.y + png.h), drawObject(res.xo(img.ref)), popGraphicsState());
     }
+  } else if (it.type === "note") {
+    const s = NOTE_SIZE, P = (u, v) => [it.x + u * s, it.y + v * s];
+    ops.push(pushGraphicsState(), concatTransformationMatrix(...inv), setLineJoin(LineJoinStyle.Round), setLineCap(LineCapStyle.Round),
+      setFillingRgbColor(it.color[0], it.color[1], it.color[2]), setStrokingRgbColor(0.3, 0.3, 0.3), setLineWidth(s * 0.05));
+    NOTE_PATH.forEach(([u, v], k) => ops.push((k ? lineTo : moveTo)(...P(u, v))));
+    ops.push(closePath(), fillAndStroke(), setLineWidth(s * 0.06));
+    for (const [u0, v, u1] of NOTE_LINES) ops.push(moveTo(...P(u0, v)), lineTo(...P(u1, v)));
+    ops.push(stroke(), popGraphicsState());
   } else if (it.type === "image") {
     const img = await shared.image(it.src, dataUrlBytes(it.src));
     ops.push(pushGraphicsState(), concatTransformationMatrix(...inv),
@@ -154,8 +162,41 @@ export async function exportFlattened(pdfBytes, pagesItems, transforms) {
     if (!page || !items?.length) continue;
     const inv = invert(transforms[index]);
     const res = pageRes(page);
-    for (const it of items) page.pushOperators(...(await itemOps(it, inv, shared, res)));
+    for (const it of items) {
+      if (it.type === "note") await addNoteAnnot(pdf, page, it, inv, shared, `${NM_PREFIX}flat:${index}:${items.indexOf(it)}`);
+      else page.pushOperators(...(await itemOps(it, inv, shared, res)));
+    }
   }
+  return pdf.save();
+}
+
+/** A standard comment (Text annotation, "sticky note") with our icon as its appearance. */
+async function addNoteAnnot(pdf, page, it, inv, shared, nm) {
+  const ctx = pdf.context;
+  let annots = page.node.Annots();
+  if (!annots) { annots = ctx.obj([]); page.node.set(PDFName.of("Annots"), annots); }
+  const res = localRes();
+  const rect = userRect(it, inv);
+  const ap = ctx.register(ctx.formXObject(await itemOps(it, inv, shared, res), { BBox: rect, Resources: res.dict }));
+  const ref = ctx.register(ctx.obj({
+    Type: "Annot", Subtype: "Text", Rect: rect, F: 4 | 8 | 16, P: page.ref, NM: PDFString.of(nm),
+    T: PDFHexString.fromText(it.author || "Inkwell"), M: PDFString.fromDate(new Date()),
+    Contents: PDFHexString.fromText(it.text || ""), Name: PDFName.of("Comment"), Open: false,
+    C: it.color.slice(0, 3), AP: { N: ap },
+  }));
+  annots.push(ref);
+  return ref;
+}
+
+/** Insert an empty page after page `after` (0-based), the same size and rotation as that page. */
+export async function insertBlankPage(bytes, after) {
+  const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+  const src = pdf.getPage(after);
+  const box = src.getMediaBox();
+  const page = pdf.insertPage(after + 1, [box.width, box.height]);
+  page.setMediaBox(box.x, box.y, box.width, box.height);
+  const rot = src.getRotation();
+  if (rot?.angle) page.setRotation(rot);
   return pdf.save();
 }
 
@@ -196,6 +237,7 @@ export async function writeAnnotated(cleanBytes, pagesItems, transforms, meta = 
     let annots = page.node.Annots();
     if (!annots) { annots = ctx.obj([]); page.node.set(PDFName.of("Annots"), annots); }
     for (const it of items) {
+      if (it.type === "note") { await addNoteAnnot(pdf, page, it, inv, shared, `${NM_PREFIX}${index}:${++n}`); continue; }
       const res = localRes();
       const ops = await itemOps(it, inv, shared, res);
       const rect = userRect(it, inv);

@@ -2,7 +2,7 @@
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import * as P from "./platform.js";
 import { parseXopp, buildXopp, buildXoppXml } from "./xopp.js";
-import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, FONT_STACK, translateItem, geometry, onImageLoad } from "./ink.js";
+import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, FONT_STACK, translateItem, geometry, onImageLoad, NOTE_SIZE } from "./ink.js";
 import { renderMarkdown } from "./md.js";
 import * as AI from "./ai.js";
 
@@ -36,7 +36,7 @@ const S = {
   items: new Map(),   // page index -> items
   scale: 1.25, fit: true,
   tool: "pen",
-  color: { pen: "#000000", highlighter: "#ffd800", text: "#000000" },
+  color: { pen: "#000000", highlighter: "#ffd800", text: "#000000", note: "#ffd800" },
   widthIdx: { pen: 1, highlighter: 1, eraser: 1 },
   textSize: 14,       // font size for new text (pt), setting "text.size"
   textScale: false,   // resizing a text box scales the font (true) or re-wraps the text (false), setting "text.scale"
@@ -337,6 +337,7 @@ async function showRecent() {
 // ---------------------------------------------------------------- document
 function closeDoc() {
   S.editing?.commit();
+  notePop?.close();
   io?.disconnect();
   tio?.disconnect();
   S.task?.destroy();
@@ -439,7 +440,7 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
   document.title = `${name} – Inkwell PDF`;
   $("#welcome").hidden = true;
   $("#url-prompt").hidden = true;
-  for (const id of ["#btn-save", "#btn-more", "#btn-autosave", "#btn-image", "#page-num", "#find-input"]) $(id).disabled = false;
+  for (const id of ["#btn-save", "#btn-more", "#btn-autosave", "#btn-image", "#btn-addpage", "#page-num", "#find-input"]) $(id).disabled = false;
   $("#page-count").textContent = `/ ${pdf.numPages}`;
   buildPages();
   buildThumbs();
@@ -558,6 +559,7 @@ function applyScale(scale, keepPosition = true) {
     st.el.style.setProperty("--scale-factor", scale);
     if (st.rendered) { sizeInk(i); drawInk(i); }
   });
+  notePop?.place();
   const zs = $("#zoom");
   const match = [...zs.options].find((o) => +o.value && Math.abs(+o.value - scale) < 0.001);
   if (S.fit) zs.value = "fit";
@@ -749,6 +751,110 @@ function drawInk(i, extra = null) {
   for (const it of S.items.get(i) || []) if (!it._editing) drawItem(isHl(it) ? hctx : ctx, it);
   if (extra) drawItem(isHl(extra) ? hctx : ctx, extra);
   if (S.sel?.page === i) drawSelection(ctx, S.sel.item);
+  syncNoteHits(i);
+}
+
+// ---------------------------------------------------------------- comments (sticky notes)
+let notePop = null, noteClosed = null;
+
+/** Clickable spots over the comment icons (hover shows the text, click opens it). */
+function syncNoteHits(i) {
+  const st = S.pages[i];
+  if (!st) return;
+  st.el.querySelectorAll(".note-hit").forEach((n) => n.remove());
+  for (const it of S.items.get(i) || []) {
+    if (it.type !== "note") continue;
+    const b = document.createElement("button");
+    b.className = "note-hit";
+    b.title = it.text || "Comment";
+    b.setAttribute("aria-label", "Comment: " + (it.text || ""));
+    Object.assign(b.style, { left: it.x * S.scale + "px", top: it.y * S.scale + "px", width: NOTE_SIZE * S.scale + "px", height: NOTE_SIZE * S.scale + "px" });
+    b.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (noteClosed?.item === it && Date.now() - noteClosed.t < 400) return; // this click closed it
+      openNote(i, it);
+    });
+    st.el.append(b);
+  }
+}
+
+/** Open the comment box for a note; isNew: the note was just placed (dropped again if left empty). */
+function openNote(i, item, isNew = false) {
+  S.editing?.commit();
+  notePop?.close();
+  if (S.sel) select(null, null);
+  const st = S.pages[i];
+  const list = itemsOf(i);
+  if (isNew) { list.push(item); drawInk(i); }
+  const box = document.createElement("div");
+  box.className = "note-pop";
+  box.innerHTML = '<div class="note-head"><span>Comment</span><button type="button" data-n="del" title="Delete this comment">Delete</button><button type="button" data-n="ok" title="Close (Esc)">Done</button></div><textarea placeholder="Write a comment…" aria-label="Comment"></textarea>';
+  const ta = box.querySelector("textarea");
+  const before = item.text || "";
+  ta.value = before;
+  const place = () => {
+    const k = S.scale, pw = S.vp1[i].width * k, w = box.offsetWidth || 240;
+    let left = (item.x + NOTE_SIZE + 4) * k;
+    if (left + w > pw) left = Math.max(0, item.x * k - w - 4);
+    box.style.left = left + "px";
+    box.style.top = Math.max(0, item.y * k) + "px";
+  };
+  let done = false;
+  const close = (del = false) => {
+    if (done) return;
+    done = true;
+    box.remove();
+    if (notePop?.item === item) notePop = null;
+    noteClosed = { item, t: Date.now() };
+    setTimeout(() => { syncTextUi(); syncColorUi(); }, 0);
+    const text = ta.value.replace(/\s+$/, "");
+    const k = list.indexOf(item);
+    if (isNew) {
+      if (text && !del) { item.text = text; pushOp({ t: "add", page: i, item }); }
+      else { if (k >= 0) list.splice(k, 1); drawInk(i); }
+    } else if (del || !text) {
+      item.text = before;
+      if (k >= 0) { list.splice(k, 1); pushOp({ t: "remove", page: i, list: [[k, item]] }); }
+    } else if (text !== before) {
+      item.text = text;
+      pushOp({ t: "edit", page: i, item, before: { text: before }, after: { text } });
+    } else drawInk(i);
+  };
+  box.addEventListener("click", (e) => {
+    const n = e.target.closest("[data-n]")?.dataset.n;
+    if (n) close(n === "del");
+  });
+  ta.addEventListener("keydown", (ev) => {
+    ev.stopPropagation();
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") { ev.preventDefault(); close(); saveToFile(true); return; }
+    if (ev.key === "Escape" || (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey))) { ev.preventDefault(); close(); }
+  });
+  st.el.append(box);
+  place();
+  notePop = { page: i, item, close, place };
+  syncTextUi();
+  syncColorUi();
+  ta.focus();
+  setTimeout(() => { if (!done && document.activeElement !== ta) ta.focus(); }, 0);
+}
+
+/** The comment the colour buttons act on: the open one, else the one picked with Move. */
+function activeNote() {
+  if (notePop) return notePop;
+  if (S.sel?.item?.type === "note") return { page: S.sel.page, item: S.sel.item };
+  return null;
+}
+
+function noteColor(c) {
+  const it = notePop?.item;
+  if (!it) return false;
+  const before = { color: it.color.slice() }, after = { color: [...hexToRgb(c), 1] };
+  it.color = after.color.slice();
+  if (itemsOf(notePop.page).includes(it)) pushOp({ t: "edit", page: notePop.page, item: it, before, after });
+  S.color.note = c;
+  P.setSetting("colors", S.color);
+  syncColorUi();
+  return true;
 }
 
 const HANDLE = 9; // CSS px
@@ -850,6 +956,18 @@ function attachInk(canvas, i) {
     // Drawing never keeps focus in a text box, so tool shortcut keys keep working.
     if (document.activeElement?.matches?.("input, textarea")) document.activeElement.blur();
     const tool = S.tool;
+    if (tool === "note") {
+      e.preventDefault();
+      const [x, y] = pdfPoint(canvas, e);
+      const hit = [...itemsOf(i)].reverse().find((it) => it.type === "note" && hitItem(it, x, y, 2));
+      if (hit) { openNote(i, hit); return; }
+      const vp = S.vp1[i], half = NOTE_SIZE / 2;
+      openNote(i, {
+        type: "note", text: "", color: [...hexToRgb(S.color.note), 1],
+        x: Math.max(0, Math.min(vp.width - NOTE_SIZE, x - half)), y: Math.max(0, Math.min(vp.height - NOTE_SIZE, y - half)),
+      }, true);
+      return;
+    }
     if (tool === "text") {
       e.preventDefault();
       const [x, y] = pdfPoint(canvas, e);
@@ -979,6 +1097,13 @@ function attachInk(canvas, i) {
       erasing = null;
     }
   };
+  canvas.addEventListener("dblclick", (e) => {
+    if (S.tool !== "move") return;
+    const [x, y] = pdfPoint(canvas, e);
+    const it = topItemAt(i, x, y);
+    if (it?.type === "note") openNote(i, it);
+    else if (it?.type === "text") editText(i, it);
+  });
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
   canvas.addEventListener("lostpointercapture", end);
@@ -1154,7 +1279,7 @@ function syncTextUi() {
   $$(".tsize").forEach((b) => b.classList.toggle("active", Math.abs(+b.dataset.size - size) < 0.05));
   $("#text-scale").classList.toggle("active", S.textScale);
   $("#text-scale").setAttribute("aria-pressed", S.textScale);
-  const hasColor = S.tool in S.color || !!a;
+  const hasColor = S.tool in S.color || !!a || !!activeNote();
   $("#colors").style.visibility = hasColor ? "" : "hidden";
   $(".color-pick").style.visibility = hasColor ? "" : "hidden";
 }
@@ -1795,6 +1920,81 @@ async function saveXopp() {
   const bytes = await buildXopp(S.name, xoppPages());
   const name = await saveBytes(bytes, S.name.replace(/\.pdf$/i, "") + ".xopp", "application/octet-stream", "xopp");
   if (name) toast(`Saved ${name}. Xournal++ opens it next to ${S.name}.`, 4500);
+}
+
+// ---------------------------------------------------------------- pages
+/** Show new PDF bytes in place (same document id, same ink), e.g. after a page was added. */
+async function swapDoc(bytes, items, page) {
+  const task = openDoc(bytes);
+  const pdf = await task.promise;
+  const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, k) => pdf.getPage(k + 1)));
+  io?.disconnect();
+  tio?.disconnect();
+  for (const p of S.pages) p.task?.cancel();
+  S.task?.destroy();
+  Object.assign(S, { task, pdf, bytes, items, vp1: pages.map((p) => p.getViewport({ scale: 1 })), texts: null, sel: null, undo: [], redo: [] });
+  S.find = { q: "", hits: [], idx: -1 };
+  S.file.rewritable = undefined;
+  pagesEl.replaceChildren();
+  thumbsEl.replaceChildren();
+  $("#page-count").textContent = `/ ${pdf.numPages}`;
+  buildPages();
+  buildThumbs();
+  applyScale(S.scale, false);
+  updateUndoButtons();
+  goToPage(page + 1, { flash: false });
+  onScroll();
+  if (S.recent?.fp === S.fp) { S.recent.pages = pdf.numPages; P.idbPut("recent", S.fp, S.recent).catch(() => {}); }
+}
+
+/** With ink going to a .xopp, the PDF itself still has to get the new page. */
+async function writePdfPages() {
+  const h = S.handle;
+  try {
+    let out = S.bytes;
+    if (S.file.fromFile) { const W = await import("./export.js"); out = await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform), { id: S.fp }); }
+    if (h?.native) await nativeWrite(h.path, out, S.diskSize);
+    else if (h && (await writePermission(h, false))) { const w = await h.createWritable(); await w.write(out); await w.close(); }
+    else return false;
+    S.diskSize = out.length;
+    return true;
+  } catch (e) {
+    console.warn("write pdf pages", e);
+    return false;
+  }
+}
+
+function pagesChanged() {
+  markDirty();
+  if (isXo()) writePdfPages().then((ok) => { if (!ok) toast("The page change is shown here, but the PDF file could not be written. Use Save as… to keep it.", 7000); });
+}
+const keepHint = () => (isXo() || (S.file.mode === "on" && S.file.auto) ? "" : " Press Ctrl+S to keep it in the file.");
+
+async function addBlankPage() {
+  if (!S.pdf || S.busyPages) return;
+  S.editing?.commit();
+  notePop?.close();
+  const at = S.cur;
+  S.busyPages = true;
+  try {
+    const W = await import("./export.js");
+    const bytes = await W.insertBlankPage(S.bytes, at);
+    const oldBytes = S.bytes, oldItems = S.items;
+    const items = new Map();
+    for (const [k, v] of S.items) items.set(k > at ? k + 1 : k, v);
+    await swapDoc(bytes, items, at + 1);
+    pagesChanged();
+    toastAction(`Blank page added after page ${at + 1}.${keepHint()}`, "Undo", async () => {
+      if (S.bytes !== bytes) return;
+      await swapDoc(oldBytes, oldItems, at);
+      pagesChanged();
+    }, 10000);
+  } catch (e) {
+    console.error("add page", e);
+    toast("Could not add a page: " + (e.message || e), 6000);
+  } finally {
+    S.busyPages = false;
+  }
 }
 
 async function exportPdf() {
@@ -2516,13 +2716,14 @@ function setTool(t) {
   if (t !== "select") { getSelection()?.removeAllRanges(); hideSelbar(); }
   if (t !== "move" && S.sel) select(null, null);
   if (t !== "text") S.editing?.commit();
+  if (t !== "note" && t !== "select") notePop?.close();
   syncTextUi();
   syncColorUi();
   P.setSetting("tool", t);
 }
 
 function syncColorUi() {
-  const a = activeText();
+  const a = activeText() || activeNote();
   const c = a ? toHex(a.item.color) : S.color[S.tool];
   $$(".swatch").forEach((b) => b.classList.toggle("active", b.dataset.c === c));
   if (c) $("#color-custom").value = c;
@@ -2544,6 +2745,14 @@ function setHlFade(pct) {
 }
 
 function setColor(c) {
+  if (noteColor(c)) return;
+  if (S.sel?.item?.type === "note") {
+    const it = S.sel.item, before = { color: it.color.slice() }, after = { color: [...hexToRgb(c), 1] };
+    it.color = after.color.slice();
+    pushOp({ t: "edit", page: S.sel.page, item: it, before, after });
+    S.color.note = c; P.setSetting("colors", S.color); syncColorUi();
+    return;
+  }
   const a = activeText();
   if (a) {
     changeText({ color: [...hexToRgb(c), a.item.color[3] ?? 1] });
@@ -2643,6 +2852,11 @@ function wire() {
   document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest?.("#save-menu, #btn-more")) menu.hidden = true; });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.hidden = true; });
   $("#btn-undo").onclick = undo;
+  $("#btn-addpage").onclick = addBlankPage;
+  // A click anywhere outside an open comment closes it (colour buttons keep it open).
+  document.addEventListener("pointerdown", (e) => {
+    if (notePop && !e.target.closest?.(".note-pop, #colors, .color-pick")) notePop.close();
+  }, true);
   $("#btn-redo").onclick = redo;
   $$(".tool").forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
   $$(".width").forEach((b) => (b.onclick = () => {
@@ -2864,7 +3078,7 @@ function wire() {
       return;
     }
     if (isTyping(e) || e.altKey) return;
-    const map = { v: "select", p: "pen", h: "highlighter", e: "eraser", t: "text", m: "move" };
+    const map = { v: "select", p: "pen", h: "highlighter", e: "eraser", t: "text", m: "move", n: "note" };
     if (map[e.key.toLowerCase()]) { setTool(map[e.key.toLowerCase()]); e.preventDefault(); }
     else if (e.key === "F9") { e.preventDefault(); $("#btn-sidebar").click(); }
     else if ((e.key === "Delete" || e.key === "Backspace") && S.sel) { e.preventDefault(); deleteSelection(); }

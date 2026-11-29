@@ -35,6 +35,8 @@
     <symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M4 4h16v12H11l-5 4v-4H4Z"/><path d="M8 8h8M8 12h5"/></symbol>
+    <symbol id="i-addpage" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v6h6M12 12v6M9 15h6"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></symbol>
   </defs>
@@ -61,8 +63,10 @@
     <button class="tb tool" data-tool="highlighter" title="Highlighter (H)"><svg><use href="#i-highlighter"/></svg></button>
     <button class="tb tool" data-tool="eraser" title="Eraser (E)"><svg><use href="#i-eraser"/></svg></button>
     <button class="tb tool" data-tool="text" title="Text (T)"><svg><use href="#i-text"/></svg></button>
+    <button class="tb tool" data-tool="note" title="Comment: click the page to add a note; hover a note to read it, click to edit (N)"><svg><use href="#i-note"/></svg></button>
     <button class="tb tool" data-tool="move" title="Select and move: drag ink, text or images; drag the corner to resize; Delete removes (M)"><svg><use href="#i-move"/></svg></button>
     <button class="tb" id="btn-image" title="Insert image (or paste one with Ctrl+V)" disabled><svg><use href="#i-image"/></svg></button>
+    <button class="tb" id="btn-addpage" title="Add a blank page after this one (same size)" disabled><svg><use href="#i-addpage"/></svg></button>
   </div>
   <div class="sep"></div>
   <div class="group" id="colors" aria-label="Colour"></div>
