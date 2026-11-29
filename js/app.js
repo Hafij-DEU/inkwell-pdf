@@ -1507,7 +1507,8 @@ function setFileState(state, msg = "") {
   b.hidden = false;
   b.onclick = null;
   b.title = "";
-  if (state === "idle") { b.hidden = true; return; }
+  // Saved is the normal state: show nothing (errors and unsaved states still show a button).
+  if (state === "idle" || state === "saved" || (state === "saving" && S.file.auto)) { b.hidden = true; return; }
   if (state === "ask") {
     b.classList.add("ask");
     const then = S.file.auto ? ", then keep saving it automatically" : "";
@@ -1530,10 +1531,6 @@ function setFileState(state, msg = "") {
     b.onclick = () => saveToFile(true);
   } else if (state === "saving") {
     b.textContent = "Saving…";
-  } else if (state === "saved") {
-    b.classList.add("ok");
-    b.textContent = isXo() ? "Saved to .xopp" : "Saved to file";
-    b.title = `Ink is saved in ${targetHandle()?.name || S.name}` + (S.file.auto ? ". Autosave is on." : ". Autosave is off: press Ctrl+S to save.");
   } else if (state === "blocked") {
     b.textContent = "Ink kept in browser";
     b.title = "This PDF is encrypted, so Inkwell can't write into it. Your ink is kept in the browser; use Export for a copy.";
