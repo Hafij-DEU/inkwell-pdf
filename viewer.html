@@ -80,6 +80,7 @@
     <button class="tb tsize" data-size="10" title="Small text (10 pt)">S</button>
     <button class="tb tsize" data-size="14" title="Medium text (14 pt)">M</button>
     <button class="tb tsize" data-size="20" title="Large text (20 pt)">L</button>
+    <button type="button" class="tb font-btn" id="font-btn" aria-haspopup="listbox" title="Font">Default (Sans)</button>
     <input id="text-size" type="number" min="4" max="144" step="1" value="14" title="Font size in points (type any size, Enter)" aria-label="Font size">
     <button class="tb" id="text-scale" aria-pressed="false" title="Resize mode. Off: dragging the box corner re-wraps the text. On: the text grows and shrinks with the box. Shift while dragging flips it."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5h10v2M9 5v12M7 17h4"/><path d="M14 13l6 6M20 15v4h-4"/></svg></button>
   </div>
@@ -137,7 +138,7 @@
   <aside id="ai" aria-label="AI sidebar">
     <div class="ai-head">
       <div class="ai-tabs" role="tablist">
-        <button role="tab" class="ai-tab ext-only" data-tab="web" aria-selected="true" title="AI websites (Gemini, ChatGPT, Claude…) with your own login">Web</button>
+        <button role="tab" class="ai-tab" data-tab="web" aria-selected="true" title="AI websites (Gemini, ChatGPT, Claude…) with your own login">Web</button>
         <button role="tab" class="ai-tab" data-tab="chat" aria-selected="false">Chat</button>
         <button role="tab" class="ai-tab" data-tab="search" aria-selected="false">AI search</button>
       </div>
@@ -169,7 +170,7 @@
       <div id="search-results"></div>
     </div>
 
-    <div id="ai-web" class="ai-pane ext-only">
+    <div id="ai-web" class="ai-pane">
       <div class="web-bar">
         <select id="web-site" title="Website" hidden aria-hidden="true">
           <option value="https://gemini.google.com/app">Gemini</option>
@@ -187,7 +188,8 @@
         <button type="button" class="chip" id="web-open" title="Open the site in a tab, e.g. to sign in">Open in tab</button>
       </div>
       <iframe id="web-frame" title="Web AI" allow="clipboard-read; clipboard-write; microphone"></iframe>
-      <p class="note web-note">Uses your own login on the site. If sign-in does not work here, use Open in tab, sign in there, then reload this tab. The site cannot see the PDF by itself: Send PDF attaches the file (with your ink) to the prompt; Send page / Send selection puts text into its prompt box. Nothing is sent until you press Send on the site.</p>
+      <p class="note web-note ext-only">Uses your own login on the site. If sign-in does not work here, use Open in tab, sign in there, then reload this tab. The site cannot see the PDF by itself: Send PDF attaches the file (with your ink) to the prompt; Send page / Send selection puts text into its prompt box. Nothing is sent until you press Send on the site.</p>
+      <p class="note web-note desktop-only">Uses your own login: sign in on the site right here, once; Inkwell remembers it. The site cannot see the PDF by itself: Send PDF attaches the file (with your ink) to the prompt; Send page / Send selection puts text into its prompt box. Nothing is sent until you press Send on the site.</p>
     </div>
 
     <form id="ai-settings" class="ai-pane" hidden>
@@ -203,13 +205,13 @@
       <p class="note ext-only" id="native-off" hidden>Tip: install the save helper (run <b>native-host/install.sh</b> from the Inkwell folder, then restart the browser) and Save replaces PDFs anywhere on your disk, with no folders or browser flags.</p>
       <p class="note warn ext-only" id="fsa-off" hidden>Brave has file saving turned off, so Save can't replace the PDF. Open <b>brave://flags/#file-system-access-api</b>, set it to <b>Enabled</b>, relaunch Brave, then allow your folder here.</p>
       <div class="row ext-only"><button type="button" id="folder-add">Allow a folder…</button></div>
-      <h3 class="ext-only">Sidebar</h3>
-      <label class="ext-only">Web AI
+      <h3>Sidebar</h3>
+      <label>Web AI
         <select id="set-web-site" title="The AI website the Web tab opens"></select>
       </label>
-      <label class="check ext-only"><input type="checkbox" id="set-show-chat"> Chat tab (needs an API key)</label>
-      <label class="check ext-only"><input type="checkbox" id="set-show-search"> AI search tab (needs an API key)</label>
-      <p class="note ext-only">The Web tab is the default. With Chat off (or no API key), Ask AI, Explain and Translate send the selected text to the web AI.</p>
+      <label class="check"><input type="checkbox" id="set-show-chat"> Chat tab (needs an API key)</label>
+      <label class="check"><input type="checkbox" id="set-show-search"> AI search tab (needs an API key)</label>
+      <p class="note">The Web tab is the default. With Chat off (or no API key), Ask AI, Explain and Translate send the selected text to the web AI.</p>
       <div id="ai-api">
       <h3>AI (API key)</h3>
       <label>OpenRouter API key
@@ -245,6 +247,11 @@
   </aside>
 </div>
 
+<div id="font-menu" class="menu font-menu" role="dialog" aria-label="Fonts" hidden>
+  <input id="font-search" type="search" placeholder="Search fonts" aria-label="Search fonts" autocomplete="off" spellcheck="false">
+  <div id="font-list" class="font-list" role="listbox" aria-label="Fonts"></div>
+  <button type="button" id="font-local" hidden>Show all fonts on this computer…</button>
+</div>
 <div id="save-menu" class="menu" role="menu" hidden>
   <div class="menu-label">Save ink into</div>
   <label class="menu-check"><input type="radio" name="save-target" value="pdf"> The PDF itself (like Edge)</label>

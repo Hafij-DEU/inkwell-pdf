@@ -2,11 +2,12 @@
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import * as P from "./platform.js";
 import { parseXopp, buildXopp, buildXoppXml } from "./xopp.js";
-import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, FONT_STACK, translateItem, geometry, onImageLoad, NOTE_SIZE } from "./ink.js";
+import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, fontStack, DEFAULT_FONT, translateItem, geometry, onImageLoad, NOTE_SIZE } from "./ink.js";
 import { sanitizeHtml, htmlToText, textToHtml, noteHtml } from "./richtext.js";
 import { renderMarkdown } from "./md.js";
 import * as AI from "./ai.js";
 import { D, fileUrl, baseName } from "./desktop.js";
+import { initFontPicker } from "./fonts.js";
 
 const PDFJS = new URL("../vendor/pdfjs/", import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs";
@@ -41,6 +42,7 @@ const S = {
   color: { pen: "#000000", highlighter: "#ffd800", text: "#000000", note: "#ffd800" },
   widthIdx: { pen: 1, highlighter: 1, eraser: 1 },
   textSize: 14,       // font size for new text (pt), setting "text.size"
+  textFont: "Sans",   // font for new text, setting "text.font" ("Sans" = default)
   textScale: false,   // resizing a text box scales the font (true) or re-wraps the text (false), setting "text.scale"
   editing: null,      // { page, item, ta, layout, commit } while a text box is being typed in
   undo: [], redo: [],
@@ -1163,10 +1165,10 @@ function attachInk(canvas, i) {
       const color = [...hexToRgb(S.color.text), 1];
       let size = S.textSize;
       if (!b.el) {
-        editText(i, { type: "text", text: "", x: b.x0, y: b.y0 - size * 0.6, size, font: "Sans", color }, true);
+        editText(i, { type: "text", text: "", x: b.x0, y: b.y0 - size * 0.6, size, font: S.textFont, color }, true);
       } else {
         if (S.textScale && dy * S.scale >= 12) size = clampSize(dy / 1.25);
-        editText(i, { type: "text", text: "", x: Math.min(b.x, b.x0), y: Math.min(b.y, b.y0), size, font: "Sans", color, w: Math.max(dx, size * 1.2) }, true);
+        editText(i, { type: "text", text: "", x: Math.min(b.x, b.x0), y: Math.min(b.y, b.y0), size, font: S.textFont, color, w: Math.max(dx, size * 1.2) }, true);
       }
     }
     if (moving) {
@@ -1229,7 +1231,7 @@ function editText(i, item, isNew = false) {
   const grip = document.createElement("div");
   grip.className = "text-grip";
   grip.title = S.textScale ? "Drag to resize the box and its text (Shift: re-wrap instead)" : "Drag to resize the box; the text wraps (Shift: scale the text instead)";
-  const snap = () => ({ text: item.text, size: item.size, w: item.w, color: item.color.slice(), x: item.x, y: item.y });
+  const snap = () => ({ text: item.text, size: item.size, font: item.font, w: item.w, color: item.color.slice(), x: item.x, y: item.y });
   const before = snap();
   item._editing = true;
   drawInk(i);
@@ -1237,7 +1239,7 @@ function editText(i, item, isNew = false) {
     const k = S.scale;
     ta.style.left = item.x * k + "px";
     ta.style.top = item.y * k + "px";
-    ta.style.font = `${item.size * k}px ${FONT_STACK}`;
+    ta.style.font = `${item.size * k}px ${fontStack(item.font)}`;
     ta.style.color = rgba(item.color);
     const wrap = item.w > 0;
     ta.style.whiteSpace = wrap ? "pre-wrap" : "pre";
@@ -1354,6 +1356,15 @@ function setTextSize(n) {
   syncTextUi();
 }
 
+function setTextFont(name) {
+  name ||= DEFAULT_FONT;
+  const a = activeText();
+  if (a) { changeText({ font: name }); drawInk(a.page); }
+  if (!a || S.tool === "text") { S.textFont = name; P.setSetting("text.font", name); }
+  syncTextUi();
+}
+let syncFontButton = () => {};
+
 function setTextScale(on) {
   S.textScale = on;
   P.setSetting("text.scale", on);
@@ -1369,6 +1380,7 @@ function syncTextUi() {
   const size = a ? a.item.size : S.textSize;
   if (document.activeElement !== $("#text-size")) $("#text-size").value = +(+size).toFixed(1);
   $$(".tsize").forEach((b) => b.classList.toggle("active", Math.abs(+b.dataset.size - size) < 0.05));
+  syncFontButton(a ? a.item.font : S.textFont);
   $("#text-scale").classList.toggle("active", S.textScale);
   $("#text-scale").setAttribute("aria-pressed", S.textScale);
   const hasColor = S.tool in S.color || !!a || !!activeNote();
@@ -2398,6 +2410,7 @@ function showAiPane(name) {
   $("#ai-model-line").hidden = name === "web" || (!UI.chat && !UI.search);
   if (name === "settings") { fillSettings(); renderFolders(); }
   if (name === "web" && !document.body.classList.contains("no-ai")) loadWebSite(false);
+  placeWeb();
 }
 
 function applyAiTabs() {
@@ -2421,7 +2434,8 @@ async function sendToWebSoon(text) {
   setAiOpen(true);
   showAiPane("web");
   const f = $("#web-frame");
-  if (!f.dataset.ready) {
+  if (D) await webReady();
+  else if (!f.dataset.ready) {
     await new Promise((r) => {
       const t = setTimeout(r, 10000);
       f.addEventListener("load", () => { clearTimeout(t); setTimeout(r, 1500); }, { once: true });
@@ -2433,14 +2447,60 @@ async function sendToWebSoon(text) {
 // ---- Web AI tab: Gemini / ChatGPT website in a frame, with the user's own login ----
 let webSeq = 0;
 function loadWebSite(force) {
-  if (D) return;
   const f = $("#web-frame");
   const site = $("#web-site").value;
   if (!force && f.dataset.site === site) return;
   f.dataset.site = site;
   delete f.dataset.ready;
-  f.src = f.dataset.url = webChatFor(site) || site;
+  webGo(f.dataset.url = webChatFor(site) || site);
   P.setSetting("web.site", site);
+}
+function webGo(url) {
+  if (!D) { $("#web-frame").src = url; return; }
+  webMade = true;
+  D.webOpen(url, $("#web-frame").getBoundingClientRect())
+    .catch((e) => toast("Could not open the site: " + e, 5000))
+    .finally(() => { webPlaced = ""; placeWeb(); });
+}
+
+// ---- Desktop app: the site is a second web view laid over #web-frame (an empty placeholder) ----
+let webMade = false, webPlaced = "";
+function placeWeb() {
+  if (!D || !webMade) return;
+  const f = $("#web-frame"), r = f.getBoundingClientRect();
+  const hit = (m) => { const b = m.getBoundingClientRect(); return b.right > r.left && b.left < r.right && b.bottom > r.top && b.top < r.bottom; };
+  // Menus of the page would sit under the web view: hide it while one overlaps.
+  const covered = [...document.querySelectorAll(".menu:not([hidden])")].some(hit);
+  const visible = !!f.dataset.site && !document.body.classList.contains("no-ai") && !$("#ai-web").hidden &&
+    r.width > 20 && r.height > 20 && !covered;
+  const key = [r.x, r.y, r.width, r.height].map(Math.round).join() + visible;
+  if (key === webPlaced) return;
+  webPlaced = key;
+  D.webPlace(r, visible).catch(() => {});
+}
+/** Wait (up to 10 s) until the site has loaded, then a moment more for its scripts. */
+async function webReady() {
+  for (let t = 0; t < 20; t++) {
+    if ((await D.webEval("document.readyState")) === "complete" && (await D.webEval("!!window.__inkwell"))) {
+      if (t) await new Promise((r) => setTimeout(r, 1500));
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+function watchWeb() {
+  const again = () => requestAnimationFrame(placeWeb);
+  new ResizeObserver(again).observe($("#web-frame"));
+  new ResizeObserver(again).observe(document.body);
+  window.addEventListener("resize", again);
+  const mo = new MutationObserver(again);
+  document.querySelectorAll(".menu").forEach((m) => mo.observe(m, { attributes: true, attributeFilter: ["hidden"] }));
+  mo.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  // Which chat is open: these sites change the address without reloading.
+  setInterval(async () => {
+    if (webMade && $("#web-frame").dataset.site) { const u = await D.webUrl().catch(() => null); if (u) noteWebUrl(u); }
+  }, 1500);
+  D.onWebSave(() => saveToFile(true));
 }
 
 // ---- the chat you had open in the Web tab, per PDF (key = fingerprint) plus the last one ("*"); setting "web.chats"
@@ -2451,21 +2511,27 @@ function webChatFor(site) {
 }
 /** After a PDF opens: show the chat that was open with it last time (if the Web tab is already loaded). */
 function restoreWebChat() {
-  if (D) return;
   const f = $("#web-frame");
   if (!f.dataset.site) return;
   const want = webChatFor(f.dataset.site);
   if (!want || want === f.dataset.url) return;
   delete f.dataset.ready;
-  f.src = f.dataset.url = want;
+  webGo(f.dataset.url = want);
 }
 function rememberWebChat(e) {
   const f = $("#web-frame");
   if (e.source === f.contentWindow && e.data?.type === "inkwell-save") { saveToFile(true); return; }
-  if (e.source !== f.contentWindow || e.data?.type !== "inkwell-url" || !f.dataset.site) return;
+  if (e.source !== f.contentWindow || e.data?.type !== "inkwell-url") return;
   let u;
   try { u = new URL(e.data.url); } catch { return; }
-  if (u.origin !== e.origin || u.protocol !== "https:" || /^(accounts|auth|login|signin)\./.test(u.hostname)) return;
+  if (u.origin === e.origin) noteWebUrl(u.href, true);
+}
+function noteWebUrl(href, always = false) {
+  const f = $("#web-frame");
+  if (!f.dataset.site || (!always && href === f.dataset.url)) return;
+  let u;
+  try { u = new URL(href); } catch { return; }
+  if (u.protocol !== "https:" || /^(accounts|auth|login|signin)\./.test(u.hostname)) return;
   const siteHost = new URL(f.dataset.site).hostname.split(".").slice(-2).join(".");
   if (!u.hostname.endsWith(siteHost) && !(siteHost === "microsoft.com" && /(^|\.)copilot\.com$/.test(u.hostname))) return;
   f.dataset.url = u.href;
@@ -2477,29 +2543,49 @@ function rememberWebChat(e) {
   P.setSetting("web.chats", webChats);
 }
 
-function sendToWeb(text) {
+/** Put text into the site's prompt box. True when the site took it. */
+function webInsert(text) {
+  if (D) return D.webEval(`window.__inkwell ? window.__inkwell.insert(${JSON.stringify(text)}) : false`).then((r) => r === true);
   const f = $("#web-frame");
-  if (!text) { toast("Nothing to send."); return; }
   const id = ++webSeq;
   const origin = new URL(f.dataset.site || $("#web-site").value).origin;
-  let done = false;
-  const onAck = (e) => {
-    if (e.source !== f.contentWindow || e.data?.type !== "inkwell-insert-result" || e.data.id !== id) return;
-    if (!e.data.ok) return fallback();
-    done = true;
-    window.removeEventListener("message", onAck);
-    toast("Added to the prompt box. Edit it, then send.");
-  };
-  const fallback = async () => {
-    if (done) return;
-    done = true;
-    window.removeEventListener("message", onAck);
-    try { await navigator.clipboard.writeText(text); toast("Copied. Click the prompt box and press Ctrl+V.", 4000); }
-    catch { toast("Could not reach the site or the clipboard.", 4000); }
-  };
-  window.addEventListener("message", onAck);
-  try { f.contentWindow.postMessage({ type: "inkwell-insert", id, text }, origin); } catch {}
-  setTimeout(fallback, 1500);
+  return new Promise((res) => {
+    const onAck = (e) => {
+      if (e.source !== f.contentWindow || e.data?.type !== "inkwell-insert-result" || e.data.id !== id) return;
+      done(!!e.data.ok);
+    };
+    const done = (ok) => { window.removeEventListener("message", onAck); clearTimeout(t); res(ok); };
+    const t = setTimeout(() => done(false), 1500);
+    window.addEventListener("message", onAck);
+    try { f.contentWindow.postMessage({ type: "inkwell-insert", id, text }, origin); } catch {}
+  });
+}
+async function sendToWeb(text) {
+  if (!text) { toast("Nothing to send."); return; }
+  if (await webInsert(text)) { toast("Added to the prompt box. Edit it, then send."); return; }
+  try { await navigator.clipboard.writeText(text); toast("Copied. Click the prompt box and press Ctrl+V.", 4000); }
+  catch { toast("Could not reach the site or the clipboard.", 4000); }
+}
+
+/** Desktop: hand the PDF to the site in base64 pieces, then attach it. "seen" | "maybe" | "". */
+async function webAttachDesktop(bytes, name, text) {
+  const CH = 768 * 1024;
+  for (let i = 0; i < bytes.length; i += CH) {
+    const sub = bytes.subarray(i, i + CH);
+    let bin = "";
+    for (let j = 0; j < sub.length; j += 0x8000) bin += String.fromCharCode.apply(null, sub.subarray(j, j + 0x8000));
+    if ((await D.webEval(`window.__inkwell ? window.__inkwell.part(${JSON.stringify(btoa(bin))}, ${i === 0}) : null`)) == null) return "";
+  }
+  const how = await D.webEval(`window.__inkwell.attachFile(${JSON.stringify(name)}, "application/pdf")`);
+  if (!how) return "";
+  for (const t0 = Date.now(); Date.now() - t0 < 3000;) {
+    if ((await D.webEval(`window.__inkwell.seen(${JSON.stringify(name)})`)) === true) {
+      if (text) await webInsert(text);
+      return "seen";
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return "maybe";
 }
 
 /** Attach the open PDF (with ink, if any) to the web AI's prompt. Falls back to the document's text. */
@@ -2517,7 +2603,7 @@ async function webSendPdf() {
     const buf = bytes.slice().buffer;
     const id = ++webSeq;
     const origin = new URL(f.dataset.site || $("#web-site").value).origin;
-    const how = await new Promise((res) => {
+    const how = D ? await webAttachDesktop(bytes, name, `Read the attached PDF "${name}". `) : await new Promise((res) => {
       const onAck = (e) => {
         if (e.source !== f.contentWindow || e.data?.type !== "inkwell-file-result" || e.data.id !== id) return;
         window.removeEventListener("message", onAck); res(e.data.seen ? "seen" : e.data.how ? "maybe" : "");
@@ -2560,6 +2646,7 @@ function setAiOpen(open, focus = false) {
   P.setSetting("ui.ai", open);
   if (open && focus && $("#ai-chat").hidden === false) setTimeout(() => $("#prompt").focus(), 0);
   if (open && !$("#ai-web").hidden) loadWebSite(false);
+  placeWeb();
   if (S.fit && S.pdf) setTimeout(() => applyScale(fitScale()), 0);
 }
 
@@ -2929,7 +3016,7 @@ function wire() {
       const i = S.cur, vp = S.vp1[i], st = S.pages[i];
       const size = S.textSize;
       const top = Math.max(0, (viewer.scrollTop - st.el.offsetTop) / S.scale);
-      const item = { type: "text", text: text.replace(/\r/g, "").slice(0, 5000), x: vp.width * 0.1, y: top + 40, size, font: "Sans", color: [...hexToRgb(S.color.text), 1] };
+      const item = { type: "text", text: text.replace(/\r/g, "").slice(0, 5000), x: vp.width * 0.1, y: top + 40, size, font: S.textFont, color: [...hexToRgb(S.color.text), 1] };
       // A long paste becomes a squarish wrapped box instead of one long line; drag its corner to reshape it.
       const w = squareBoxWidth(item, vp.width * 0.8);
       if (w) item.w = w;
@@ -2990,6 +3077,12 @@ function wire() {
   $$("#text-opts button, #colors").forEach((b) => b.addEventListener("mousedown", (e) => e.preventDefault()));
   $$(".tsize").forEach((b) => (b.onclick = () => setTextSize(+b.dataset.size)));
   $("#text-size").addEventListener("change", (e) => setTextSize(e.target.value));
+  syncFontButton = initFontPicker({
+    current: () => activeText()?.item.font || S.textFont,
+    choose: setTextFont,
+    getSetting: P.getSetting,
+    setSetting: P.setSetting,
+  });
   $("#text-size").addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") return; // let the page's Ctrl+S save the PDF
     e.stopPropagation();
@@ -3097,7 +3190,7 @@ function wire() {
     if ($("#web-frame").dataset.site && !$("#ai-web").hidden && !document.body.classList.contains("no-ai")) loadWebSite(false);
   });
   $("#web-site").onchange = () => loadWebSite(true);
-  $("#web-open").onclick = () => window.open($("#web-site").value, "_blank", "noopener");
+  $("#web-open").onclick = () => (D ? openLink($("#web-frame").dataset.url || $("#web-site").value) : window.open($("#web-site").value, "_blank", "noopener"));
   $("#web-send-pdf").onclick = webSendPdf;
   $("#web-send-page").onclick = webSendPage;
   $("#web-send-sel").onmousedown = (e) => e.preventDefault(); // keep the PDF selection
@@ -3232,6 +3325,7 @@ async function init() {
   if (widths) Object.assign(S.widthIdx, widths);
   const oldText = S.widthIdx.text;
   delete S.widthIdx.text;
+  S.textFont = String((await P.getSetting("text.font", DEFAULT_FONT)) || DEFAULT_FONT);
   S.textSize = clampSize(+(await P.getSetting("text.size", WIDTHS.text[oldText ?? 1] ?? 14)) || 14);
   S.textScale = !!(await P.getSetting("text.scale", false));
   const zoom = await P.getSetting("zoom", "fit");
@@ -3244,10 +3338,10 @@ async function init() {
   UI.chat = await P.getSetting("ui.chatTab", true);
   UI.search = await P.getSetting("ui.searchTab", true);
   if (D) {
-    // Desktop app: no Web tab, so Chat and AI search are always there.
     document.body.classList.add("desktop");
-    UI.chat = UI.search = true;
-    aiPane = "chat";
+    $("#web-open").textContent = "Open in browser";
+    $("#web-open").title = "Open this chat in your web browser";
+    watchWeb();
     D.onDrop(async (paths) => openEntries(await pathEntries(paths)));
     // Links in AI answers and comments open in the browser.
     document.addEventListener("click", (e) => {

@@ -38,6 +38,31 @@ export const D = T?.core?.invoke ? {
   openExternal(url) {
     return T.core.invoke("open_external", { url });
   },
+  /** Installed font families. */
+  listFonts() {
+    return T.core.invoke("list_fonts");
+  },
+  /** TrueType/OpenType bytes of an installed family, or null. */
+  async fontFile(family, bold = false, italic = false) {
+    try { return new Uint8Array(await T.core.invoke("font_file", { family, bold, italic })); } catch { return null; }
+  },
+  // ---- Web AI panel: a second web view over the sidebar (rect = CSS pixels of this page) ----
+  webOpen(url, r) {
+    return T.core.invoke("web_open", { url, x: r.x, y: r.y, w: r.width, h: r.height });
+  },
+  webPlace(r, visible) {
+    return T.core.invoke("web_place", { x: r.x, y: r.y, w: r.width, h: r.height, visible });
+  },
+  webUrl() {
+    return T.core.invoke("web_url");
+  },
+  /** Run JS in the site; returns its value (null when it failed). */
+  async webEval(js) {
+    try { const r = await T.core.invoke("web_eval", { js }); return r ? JSON.parse(r) : null; } catch { return null; }
+  },
+  onWebSave(fn) {
+    T.event.listen("web-save", () => fn());
+  },
 } : null;
 
 export const fileUrl = (path) => "file://" + path.split("/").map(encodeURIComponent).join("/");

@@ -290,7 +290,7 @@ details[open] { display: flex; flex-direction: column; gap: 8px; }
 @media (prefers-reduced-motion: reduce) { .tb.autosave.spin svg { animation: none; opacity: .6; } }
 .tb.caret svg { width: 14px; height: 14px; }
 .menu { position: fixed; z-index: 30; min-width: 250px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: 0 8px 28px rgba(0,0,0,.22); display: flex; flex-direction: column; }
-.menu[hidden] { display: none; }
+.menu[hidden], .menu [hidden] { display: none !important; }
 .menu button, .menu .menu-check { display: flex; align-items: center; gap: 8px; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
 .menu button:hover, .menu .menu-check:hover { background: var(--surface-2); }
 .menu kbd { margin-left: auto; padding-left: 16px; font-family: inherit; font-size: 11px; color: var(--muted); }
@@ -338,3 +338,14 @@ body.tool-note .page > canvas.ink { cursor: copy; }
 /* desktop app (Tauri): no Web tab, no browser-only save settings */
 body.desktop .ext-only { display: none !important; }
 body:not(.desktop) .desktop-only { display: none !important; }
+
+/* font picker */
+.font-btn { width: auto; max-width: 150px; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; justify-content: flex-start; }
+.font-menu { width: 280px; padding: 6px; gap: 4px; }
+#font-search { height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; }
+.font-list { max-height: min(420px, 60vh); overflow-y: auto; display: flex; flex-direction: column; }
+.font-menu .font-list button { font-size: 15px; padding: 5px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; flex-shrink: 0; }
+.font-menu .font-list button[aria-selected="true"] { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+.font-menu .font-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.font-none { font-size: 12px; color: var(--muted); padding: 6px 10px; margin: 0; }
+#font-local { color: var(--accent); font-weight: 600; }

@@ -6,7 +6,7 @@ const KEEP = new Set(["b", "strong", "i", "em", "u", "s", "strike", "del", "sub"
   "table", "thead", "tbody", "tr", "th", "td", "a"]);
 const DROP = new Set(["script", "style", "head", "title", "meta", "link", "iframe", "object", "embed", "svg", "math",
   "img", "video", "audio", "canvas", "form", "input", "button", "select", "textarea", "template", "noscript"]);
-const STYLES = ["font-weight", "font-style", "text-decoration", "text-decoration-line", "color", "background-color", "text-align", "vertical-align"];
+const STYLES = ["font-family", "font-weight", "font-style", "text-decoration", "text-decoration-line", "color", "background-color", "text-align", "vertical-align"];
 const BLOCK = new Set(["p", "div", "blockquote", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "table", "tr", "hr"]);
 
 const escHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);

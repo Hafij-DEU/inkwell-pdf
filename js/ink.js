@@ -5,8 +5,18 @@ export const rgba = (c, aMul = 1) =>
 
 export const FONT_STACK = '"Noto Sans", "DejaVu Sans", Arial, sans-serif';
 
+/** "Sans" is the default font (Xournal++ uses that name too). */
+export const DEFAULT_FONT = "Sans";
+const GENERIC = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui"]);
+/** CSS font-family list for a text box font name; unknown names fall back to the default stack. */
+export function fontStack(name) {
+  if (!name || name === DEFAULT_FONT) return FONT_STACK;
+  const n = String(name).replace(/["\\]/g, "");
+  return `${GENERIC.has(n) ? n : `"${n}"`}, ${FONT_STACK}`;
+}
+
 export function textFont(it, scale = 1) {
-  return `${it.size * scale}px ${FONT_STACK}`;
+  return `${it.size * scale}px ${fontStack(it.font)}`;
 }
 
 /** Draw one item. ctx is already scaled so 1 unit = 1 PDF point. */
