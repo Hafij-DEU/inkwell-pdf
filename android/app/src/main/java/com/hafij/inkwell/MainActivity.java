@@ -13,6 +13,7 @@ import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.util.Xml;
+import android.view.ActionMode;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -78,6 +79,7 @@ public class MainActivity extends Activity {
     private String pendingPath;
     private byte[] pendingBytes;
     private ValueCallback<Uri[]> chooserCb;
+    private volatile boolean textMenu = true; // Android's Copy/Share bar (off over PDF text: the page shows its own)
 
     @Override
     protected void onCreate(Bundle state) {
@@ -361,6 +363,12 @@ public class MainActivity extends Activity {
         if (main != null) js("dispatchEvent(new Event('pagehide'))");
     }
 
+    @Override
+    public void onActionModeStarted(ActionMode mode) {
+        super.onActionModeStarted(mode);
+        if (!textMenu && mode.getType() == ActionMode.TYPE_FLOATING) mode.getMenu().clear();
+    }
+
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
@@ -541,6 +549,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openExternal(String url) {
             runOnUiThread(() -> MainActivity.this.openExternal(url));
+        }
+
+        @JavascriptInterface
+        public void textMenu(boolean on) {
+            textMenu = on;
         }
 
         @JavascriptInterface

@@ -2359,7 +2359,8 @@ function selectionInfo() {
   const node = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
   const pageEl = node?.closest?.(".page");
   if (!pageEl) return null;
-  return { text, page: +pageEl.dataset.index + 1, range: sel.getRangeAt(0) };
+  // A copy: on touch screens the tap on the selection bar clears the live selection first.
+  return { text, page: +pageEl.dataset.index + 1, range: sel.getRangeAt(0).cloneRange() };
 }
 
 function showSelbar() {
@@ -2377,6 +2378,13 @@ function showSelbar() {
   bar.hidden = false;
   const bw = bar.offsetWidth;
   bar.style.left = Math.max(8, Math.min(innerWidth - bw - 8, last.right - bw / 2)) + "px";
+  if (D?.android) {
+    // Touch: Android's selection handles hang below the text, so the bar goes above it.
+    const first = rects[0] || last, top = $("#toolbar").getBoundingClientRect().bottom + 4;
+    const above = first.top - bar.offsetHeight - 10;
+    bar.style.top = (above >= top ? above : Math.min(innerHeight - bar.offsetHeight - 8, last.bottom + 34)) + "px";
+    return;
+  }
   bar.style.top = Math.min(innerHeight - 44, last.bottom + 8) + "px";
 }
 function hideSelbar() { $("#selbar").hidden = true; }
@@ -3244,6 +3252,25 @@ function wire() {
     setTimeout(showSelbar, 0);
   });
   document.addEventListener("keyup", (e) => { if (S.tool === "select" && e.shiftKey) showSelbar(); });
+  // Touch screens select with a long press and drag handles: no mouseup, so follow the selection itself.
+  let selT = 0, pressed = false;
+  document.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") pressed = true; }, true);
+  document.addEventListener("pointerup", () => { pressed = false; }, true);
+  document.addEventListener("selectionchange", () => {
+    if (D?.android) {
+      // Android's own Copy/Share bar only where text can be edited; over PDF text Inkwell's bar replaces it.
+      const ed = document.activeElement?.matches?.("input, textarea, [contenteditable], [contenteditable] *");
+      globalThis.InkwellAndroid?.textMenu?.(!!ed);
+    }
+    if (S.tool !== "select") return;
+    clearTimeout(selT);
+    selT = setTimeout(() => {
+      if (pressed) return; // a mouse drag: mouseup shows the bar
+      const info = selectionInfo();
+      if (info) showSelbar();
+      else if (!$("#selbar").hidden && !$("#selbar").contains(document.activeElement)) hideSelbar();
+    }, 350);
+  });
   viewer.addEventListener("scroll", hideSelbar, { passive: true });
   $("#selbar").addEventListener("mousedown", (e) => { if (e.target.id !== "hl-custom") e.preventDefault(); });
   // Any colour: the picker takes focus, so keep the selection's range and use it on change.
