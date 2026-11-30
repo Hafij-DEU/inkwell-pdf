@@ -203,12 +203,19 @@
   <div id="font-list" class="font-list" role="listbox" aria-label="Fonts"></div>
   <button type="button" id="font-local" hidden>Show all fonts on this computer…</button>
 </div>
+<div id="tab-menu" class="menu" role="menu" hidden>
+  <button role="menuitem" data-t="window" id="tab-menu-window">Move to new window</button>
+  <button role="menuitem" data-t="reopen" id="tab-menu-reopen">Reopen closed PDF<kbd>Ctrl+Shift+T</kbd></button>
+  <hr>
+  <button role="menuitem" data-t="close">Close tab<kbd>Ctrl+W</kbd></button>
+</div>
 <div id="open-menu" class="menu" role="menu" hidden>
   <button role="menuitem" data-m="open">Open…<kbd>Ctrl+O</kbd></button>
   <hr>
   <div class="menu-label" id="recent-label">Recent</div>
   <div id="recent-menu" class="recent-menu"></div>
   <div class="menu-label" id="recent-empty" hidden>No recent files yet</div>
+  <button role="menuitem" data-m="reopen" id="menu-reopen" hidden>Reopen closed PDF<kbd>Ctrl+Shift+T</kbd></button>
   <button role="menuitem" data-m="clear-recent" id="menu-clear-recent">Clear recent list</button>
   <div id="open-mode-wrap" hidden>
     <hr>
@@ -273,6 +280,8 @@
           <option value="60">1 hour unused</option>
         </select>
       </label>
+      <label class="check"><input type="checkbox" id="set-restore"> Reopen the PDFs from last time when Inkwell starts</label>
+      <p class="note">Ctrl+Shift+T reopens the PDF you closed last. Right-click a tab to move it to its own window.</p>
       <p class="note">Each tab keeps its own Web AI chat; switching tabs does not reload it. A sleeping chat frees its memory (each takes several hundred MB) and reopens, same conversation, when you open its tab. The tab you are on never sleeps.</p>
       </div>
       <h3>Saving</h3>

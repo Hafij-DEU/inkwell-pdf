@@ -427,8 +427,9 @@ async function switchTab(i, isNew = false) {
   return ok;
 }
 
-async function closeTab(i) {
+async function closeTab(i, { remember = true } = {}) {
   if (i < 0 || i >= tabs.length) return;
+  if (remember) rememberClosed(tabs[i].url);
   if (i !== tabIdx) {
     dropWeb(tabs.splice(i, 1)[0].webId);
     if (i < tabIdx) tabIdx--;
@@ -462,10 +463,12 @@ function renderTabs() {
     x.innerHTML = '<svg><use href="#i-close"/></svg>';
     x.onclick = () => closeTab(i);
     tab.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); closeTab(i); } };
+    tab.oncontextmenu = (e) => { e.preventDefault(); showTabMenu(i, e.clientX, e.clientY); };
     tab.append(name, x);
     return tab;
   }));
   bar.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  saveSession();
 }
 
 /** No document open: the start screen again. */
@@ -476,6 +479,78 @@ function showWelcome() {
   $("#page-num").value = "–";
   $("#page-count").textContent = "/ –";
   showRecent();
+}
+
+// ---- reopen closed PDFs (Ctrl+Shift+T), PDFs from last time, tab -> own window (desktop app)
+// Setting "closed.list": newest last, up to 15 paths. "session.tabs": { paths, active } of the
+// window used last. "open.restore": reopen those at start (default on).
+let closedList = [], sessionReady = false, restoreOn = true;
+function rememberClosed(url) {
+  if (!DESK || !url) return;
+  const p = urlPath(url);
+  closedList = closedList.filter((x) => x !== p).concat(p).slice(-15);
+  setSetting("closed.list", closedList);
+}
+async function reopenClosed() {
+  while (closedList.length) {
+    const p = closedList.pop();
+    setSetting("closed.list", closedList);
+    if ((await D.size(p).catch(() => null)) == null) continue; // moved or deleted
+    return openLocal(fileUrl(p));
+  }
+  toast("No closed PDF to reopen.");
+}
+function saveSession() {
+  if (!DESK || !sessionReady) return;
+  setSetting("session.tabs", { paths: tabs.map((t) => urlPath(t.url)), active: Math.max(0, tabIdx) });
+}
+/** At start (no files given): the PDFs from last time come back as tabs. Only the active one loads now. */
+async function restoreSession() {
+  try {
+    const ss = await P.getSetting("session.tabs", null);
+    if (!restoreOn || !ss?.paths?.length) return;
+    const ok = [];
+    for (const p of ss.paths) if ((await D.size(p).catch(() => null)) != null) ok.push(p);
+    if (!ok.length) return;
+    for (const p of ok) tabs.push({ url: fileUrl(p), name: baseName(p), webId: tabs.length ? "web-" + ++webIds : curWeb });
+    await switchTab(Math.min(Math.max(0, ok.indexOf(ss.paths[ss.active]) ), tabs.length - 1));
+  } finally { sessionReady = true; saveSession(); }
+}
+function setRestore(on) {
+  restoreOn = !!on;
+  setSetting("open.restore", restoreOn);
+  if ($("#set-restore")) $("#set-restore").checked = restoreOn;
+}
+/** A tab leaves this window and opens in a new one. */
+async function moveTabToWindow(i) {
+  const t = tabs[i];
+  if (!t) return;
+  if (i === tabIdx) await flushSave();
+  try { await D.newWindow([urlPath(t.url)]); } catch (e) { toast("Could not open a new window: " + (e.message || e), 6000); return; }
+  await closeTab(i, { remember: false });
+}
+function showTabMenu(i, x, y) {
+  const m = $("#tab-menu");
+  m.dataset.i = i;
+  $("#tab-menu-window").hidden = tabs.length < 2;
+  $("#tab-menu-reopen").disabled = !closedList.length;
+  m.hidden = false;
+  m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, x)) + "px";
+  m.style.top = Math.max(8, Math.min(innerHeight - m.offsetHeight - 8, y)) + "px";
+}
+function initTabMenu() {
+  const m = $("#tab-menu");
+  m.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-t]")?.dataset.t;
+    if (!a) return;
+    m.hidden = true;
+    const i = +m.dataset.i;
+    if (a === "window") moveTabToWindow(i);
+    else if (a === "reopen") reopenClosed();
+    else if (a === "close") closeTab(i);
+  });
+  document.addEventListener("pointerdown", (e) => { if (!m.hidden && !m.contains(e.target)) m.hidden = true; }, true);
+  window.addEventListener("focus", saveSession); // the window used last is the one that comes back
 }
 
 function setOpenMode(mode) {
@@ -519,6 +594,7 @@ async function showOpenMenu(anchor) {
   $("#recent-label").hidden = !list.length;
   $("#recent-empty").hidden = !!list.length;
   $("#menu-clear-recent").hidden = !list.length;
+  $("#menu-reopen").hidden = !DESK || !closedList.length;
   $$('input[name="open-mode"]').forEach((x) => (x.checked = x.value === openMode));
   const r = anchor.getBoundingClientRect();
   menu.hidden = false;
@@ -538,12 +614,15 @@ function initOpenMenu() {
     if (!m) return;
     menu.hidden = true;
     if (m === "open") $("#btn-open").click();
+    else if (m === "reopen") reopenClosed();
     else if (m === "clear-recent") { setSetting("recent.clearedAt", Date.now()); showRecent(); toast("Recent list cleared."); }
   });
   $$('input[name="open-mode"]').forEach((x) => (x.onchange = () => x.checked && setOpenMode(x.value)));
   $("#open-mode-wrap").hidden = !DESK;
   $("#set-open-row").hidden = !DESK;
   $("#set-open-mode").onchange = (e) => setOpenMode(e.target.value);
+  $("#set-restore").onchange = (e) => setRestore(e.target.checked);
+  if (DESK) initTabMenu();
   $("#set-web-sleep").onchange = (e) => setWebSleep(e.target.value);
   document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest?.("#open-menu, #btn-open-more")) menu.hidden = true; });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.hidden = true; });
@@ -3702,6 +3781,7 @@ function wire() {
       const k = e.key.toLowerCase();
       if (k === "o") { e.preventDefault(); $("#btn-open").click(); }
       else if (DESK && k === "w" && tabs.length) { e.preventDefault(); closeTab(tabIdx); }
+      else if (DESK && k === "t" && e.shiftKey) { e.preventDefault(); reopenClosed(); }
       else if (DESK && (k === "tab" || k === "pagedown" || k === "pageup") && tabs.length > 1) {
         e.preventDefault();
         const back = k === "pageup" || (k === "tab" && e.shiftKey);
@@ -3797,10 +3877,14 @@ async function init() {
   initOpenMenu();
   if (DESK) setOpenMode(await P.getSetting("open.mode", "tab"));
   if (DESK) setWebSleep(await P.getSetting("web.sleep", 30));
+  if (DESK) { setRestore(await P.getSetting("open.restore", true)); closedList = (await P.getSetting("closed.list", [])) || []; }
   showRecent();
   const file = new URLSearchParams(location.search).get("file");
   if (file) openUrl(file);
-  else if (D) D.startupFiles().then(async (f) => f.length && openEntries(await pathEntries(f))).catch(() => {});
+  else if (D) D.startupFiles().then(async (f) => {
+    if (f.length) { sessionReady = true; return openEntries(await pathEntries(f)); }
+    if (DESK) return restoreSession();
+  }).catch(() => { sessionReady = true; });
 }
 
 init();
