@@ -1,5 +1,5 @@
 // Thin layer over browser APIs so the same code runs as an extension page,
-// as a plain web page (tests) and later inside a Tauri window.
+// as a plain web page (tests) and inside the desktop (Electron) and Android apps.
 
 import { D, urlPath } from "./desktop.js";
 
@@ -69,6 +69,30 @@ export const idbPut = (store, key, val) => tx(store, "readwrite", (s) => s.put(v
 export const idbDel = (store, key) => tx(store, "readwrite", (s) => s.delete(key));
 export const idbAll = (store) => tx(store, "readonly", (s) => s.getAll());
 export const idbKeys = (store) => tx(store, "readonly", (s) => s.getAllKeys());
+
+/** Settings (localStorage) and IndexedDB records exported from the older WebKit desktop build.
+ * Binary values come tagged: {$u8: base64}, {$ab: base64}, {$blob: base64, type}, {$date: ms}. */
+export async function importOld(data) {
+  const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const revive = (v) => {
+    if (Array.isArray(v)) return v.map(revive);
+    if (!v || typeof v !== "object") return v;
+    if ("$u8" in v) return bytes(v.$u8);
+    if ("$ab" in v) return bytes(v.$ab).buffer;
+    if ("$blob" in v) return new Blob([bytes(v.$blob)], { type: v.type || "" });
+    if ("$date" in v) return new Date(v.$date);
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, revive(x)]));
+  };
+  for (const [k, v] of Object.entries(data.ls || {})) {
+    if (k.startsWith(LS_PREFIX) && localStorage.getItem(k) === null) localStorage.setItem(k, v);
+  }
+  for (const [store, rows] of Object.entries(data.idb || {})) {
+    if (!["notes", "recent", "folders"].includes(store)) continue;
+    for (const [key, val] of rows) {
+      if ((await idbGet(store, key)) === undefined) await idbPut(store, key, revive(val));
+    }
+  }
+}
 
 // ---------- permissions for remote URLs ----------
 export function originPattern(url) {

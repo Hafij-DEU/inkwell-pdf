@@ -2657,6 +2657,7 @@ function stepFind(d, absolute = null) {
 // Same fix as pdf.js's own viewer: while selecting, put the text layer's invisible endOfContent block
 // right after the selection's moving end. Without it Chrome/Brave jump to unrelated text whenever the
 // pointer crosses a gap between text pieces, so the selection grabs extra lines and blocks.
+let snapDragging = false; // initSnapSelect sets the selection itself; the guard then stays out of the way
 function initSelectionGuard() {
   const layers = () => document.querySelectorAll(".textLayer");
   const reset = (layer) => {
@@ -2670,6 +2671,7 @@ function initSelectionGuard() {
   window.addEventListener("blur", () => { down = false; layers().forEach(reset); });
   document.addEventListener("keyup", () => { if (!down) layers().forEach(reset); });
   document.addEventListener("selectionchange", () => {
+    if (snapDragging) return;
     const sel = document.getSelection();
     if (!sel.rangeCount) { layers().forEach(reset); prev = null; return; }
     const range = sel.getRangeAt(0);
@@ -2695,6 +2697,118 @@ function initSelectionGuard() {
     }
     prev = range.cloneRange();
   });
+}
+
+// ---------------------------------------------------------------- mouse drag selection
+// Chromium (and pdf.js's own viewer) keeps the selection's end where it was while the pointer is
+// over empty space: a margin, past a line's end, between lines. Dragging from left of a paragraph
+// to past its last word then selects only part of it, from an odd start. So a mouse drag on the
+// text layer is done here: every pointer position snaps to the nearest character on that line
+// (the line's end past it, its start before it). Double/triple-click and touch stay native.
+function initSnapSelect() {
+  const textSpans = (layer) => [...layer.querySelectorAll("span")].filter((sp) => sp.firstChild?.nodeType === 3 && sp.textContent.length);
+  /** The text layer under the point, or the nearest one (pointer between pages). */
+  const layerAt = (x, y) => {
+    const hit = document.elementFromPoint(x, y)?.closest?.(".page")?.querySelector(".textLayer");
+    if (hit) return hit;
+    let best = null, bd = Infinity;
+    for (const l of document.querySelectorAll(".textLayer")) {
+      const r = l.getBoundingClientRect();
+      const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      if (d < bd) { bd = d; best = l; }
+    }
+    return best;
+  };
+  // Each text piece's box, measured once per drag and kept relative to its layer, so a mouse move
+  // (or a scroll) costs no layout reads: reading every span's box on every move made dragging stutter.
+  let boxes = new Map();
+  const boxesOf = (layer) => {
+    let list = boxes.get(layer);
+    if (list && list.every((b) => b.node.isConnected)) return list;
+    const L = layer.getBoundingClientRect();
+    list = [];
+    for (const sp of textSpans(layer)) {
+      for (const r of sp.getClientRects()) list.push({ node: sp.firstChild, l: r.left - L.left, t: r.top - L.top, r: r.right - L.left, b: r.bottom - L.top });
+    }
+    boxes.set(layer, list);
+    return list;
+  };
+  /** {node, offset} of the character nearest to the point. */
+  const caretAt = (x, y) => {
+    const layer = layerAt(x, y);
+    if (!layer) return null;
+    const L = layer.getBoundingClientRect(), lx = x - L.left, ly = y - L.top;
+    let best = null, score = Infinity;
+    for (const b of boxesOf(layer)) {
+      const dy = ly < b.t ? b.t - ly : ly > b.b ? ly - b.b : 0;
+      const dx = lx < b.l ? b.l - lx : lx > b.r ? lx - b.r : 0;
+      const sc = dy * 1000 + dx; // same line first, then the nearest along it
+      if (sc < score) { score = sc; best = b; }
+    }
+    if (!best) return null;
+    const node = best.node, len = node.length;
+    if (lx <= best.l) return { node, offset: 0 };
+    if (lx >= best.r) return { node, offset: len };
+    const cy = L.top + Math.min(best.b - 1, Math.max(best.t + 1, ly));
+    const cp = document.caretPositionFromPoint?.(x, cy);
+    if (cp && cp.offsetNode === node) return { node, offset: Math.min(cp.offset, len) };
+    const cr = document.caretRangeFromPoint?.(x, cy);
+    if (cr && cr.startContainer === node) return { node, offset: Math.min(cr.startOffset, len) };
+    // Proportional guess inside the piece of text.
+    return { node, offset: Math.round(len * (lx - best.l) / Math.max(1, best.r - best.l)) };
+  };
+  let drag = null, lastX = 0, lastY = 0, scrollT = 0, moved = false, focusAt = null;
+  const extendTo = (x, y) => {
+    const c = caretAt(x, y);
+    if (!c || !drag) return;
+    if (focusAt && focusAt.node === c.node && focusAt.offset === c.offset) return; // same character: nothing to repaint
+    focusAt = c;
+    try {
+      getSelection().setBaseAndExtent(drag.node, drag.offset, c.node, c.offset);
+    } catch {}
+  };
+  // One update per frame: the pointer can fire several moves a frame, only the last one matters.
+  const frame = () => {
+    if (!drag) return;
+    const r = viewer.getBoundingClientRect(), edge = 28;
+    const dy = lastY < r.top + edge ? -(r.top + edge - lastY) : lastY > r.bottom - edge ? lastY - (r.bottom - edge) : 0;
+    if (dy) { viewer.scrollTop += Math.max(-40, Math.min(40, dy)); moved = true; }
+    if (moved) { moved = false; extendTo(lastX, lastY); }
+    scrollT = requestAnimationFrame(frame);
+  };
+  viewer.addEventListener("mousedown", (e) => {
+    if (S.tool !== "select" || e.button !== 0 || e.detail > 1 || !e.target.closest?.(".textLayer")) return;
+    boxes = new Map(); // zoom or re-render since the last drag: measure again
+    focusAt = null;
+    const sel = getSelection();
+    const c = caretAt(e.clientX, e.clientY);
+    if (!c) return;
+    e.preventDefault();
+    document.activeElement?.blur?.();
+    if (e.shiftKey && sel.rangeCount && sel.anchorNode?.parentElement?.closest(".textLayer")) {
+      // Shift+click: keep the start (the last click or selection), move the end here.
+      drag = { node: sel.anchorNode, offset: sel.anchorOffset };
+    } else {
+      drag = c;
+      sel.collapse(c.node, c.offset);
+    }
+    lastX = e.clientX; lastY = e.clientY;
+    snapDragging = true;
+    extendTo(lastX, lastY);
+    cancelAnimationFrame(scrollT);
+    scrollT = requestAnimationFrame(frame);
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (!drag) return;
+    if (!(e.buttons & 1)) { end(); return; }
+    lastX = e.clientX; lastY = e.clientY; moved = true;
+  });
+  const end = () => {
+    if (drag && moved) extendTo(lastX, lastY); // the last move before release
+    drag = null; snapDragging = false; moved = false; cancelAnimationFrame(scrollT);
+  };
+  document.addEventListener("mouseup", end, true);
+  window.addEventListener("blur", end);
 }
 
 // ---------------------------------------------------------------- selection bar
@@ -3670,6 +3784,7 @@ function wire() {
 
   // selection
   initSelectionGuard();
+  initSnapSelect();
   document.addEventListener("mouseup", (e) => {
     if (S.tool !== "select" || e.target.closest("#selbar, #ai, #toolbar")) return;
     setTimeout(showSelbar, 0);
@@ -3808,6 +3923,13 @@ function wire() {
     e.preventDefault();
     dragDepth = 0;
     document.body.classList.remove("dragging");
+    // Desktop app (Electron): PDFs and .xopp files dropped from the file manager open by path,
+    // so Save writes back into them.
+    if (D?.filePath) {
+      const dropped = [...(e.dataTransfer?.files || [])];
+      const paths = dropped.map((f) => D.filePath(f)).filter((p) => /\.(pdf|xopp)$/i.test(p));
+      if (paths.length && paths.length === dropped.length) return openEntries(await pathEntries(paths));
+    }
     const items = [...(e.dataTransfer?.items || [])].filter((it) => it.kind === "file");
     const entries = await Promise.all(items.map(async (it) => {
       const handle = it.getAsFileSystemHandle ? await it.getAsFileSystemHandle().catch(() => null) : null;
@@ -3878,6 +4000,8 @@ function wire() {
 }
 
 async function init() {
+  // Desktop app: settings and notes of the older WebKit build, copied in once.
+  if (D?.takeImport) await D.takeImport().then(async (d) => { if (d) { await P.importOld(d); await D.importDone(); } }).catch((e) => console.warn("import", e));
   wire();
   const colors = await P.getSetting("colors", null);
   if (colors) Object.assign(S.color, colors);

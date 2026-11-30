@@ -1,0 +1,49 @@
+{
+  "name": "inkwell-pdf",
+  "productName": "Inkwell PDF",
+  "version": "0.8.0",
+  "description": "Write on PDFs, add comments, ask AI",
+  "homepage": "https://github.com/Hafij-DEU/inkwell-pdf",
+  "author": { "name": "Hafij-DEU", "email": "hafij-deu@users.noreply.github.com" },
+  "license": "MIT",
+  "private": true,
+  "main": "electron/main.cjs",
+  "desktopName": "inkwell-pdf.desktop",
+  "scripts": {
+    "web": "node build-web.mjs",
+    "start": "node build-web.mjs && electron .",
+    "deb": "node build-web.mjs && electron-builder --linux deb"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "com.hafij.inkwell",
+    "productName": "Inkwell PDF",
+    "executableName": "inkwell-pdf",
+    "directories": { "output": "release" },
+    "files": ["electron/**", "dist/**", "package.json"],
+    "asar": true,
+    "asarUnpack": ["electron/migrate-webkit.py"],
+    "electronLanguages": ["en-US"],
+    "fileAssociations": [
+      { "ext": "pdf", "mimeType": "application/pdf", "name": "PDF document", "role": "Editor" }
+    ],
+    "linux": {
+      "target": ["deb"],
+      "category": "Office",
+      "icon": "electron/icon.png",
+      "maintainer": "Hafij-DEU <hafij-deu@users.noreply.github.com>",
+      "synopsis": "Write on PDFs, add comments, ask AI",
+      "description": "Inkwell PDF: pen, highlighter, text boxes, images and comments on PDFs, saved into the PDF itself or a Xournal++ .xopp file, with an AI sidebar.",
+      "syncDesktopName": true,
+      "desktop": { "entry": { "Name": "Inkwell PDF", "StartupWMClass": "inkwell-pdf" } }
+    },
+    "deb": {
+      "packageName": "inkwell-pdf",
+      "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"],
+      "recommends": ["python3-gi", "gir1.2-webkit2-4.1", "fontconfig"]
+    }
+  }
+}

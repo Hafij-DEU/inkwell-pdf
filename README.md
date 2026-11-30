@@ -6,10 +6,10 @@ Xournal++-style PDF annotator for Chrome, Brave and Edge with an AI sidebar (Ope
 The same editor as its own app, no browser needed. Download `inkwell-pdf_<version>_amd64.deb` from the latest release and install it:
 
 ```bash
-sudo apt install ./inkwell-pdf_0.7.0_amd64.deb
+sudo apt install ./inkwell-pdf_0.8.0_amd64.deb
 ```
 
-Open PDFs with **Open**, by dropping them on the window, or with "Open with Inkwell PDF" in the file manager. Save (Ctrl+S) and autosave write straight into the PDF wherever it is. The sidebar has the same Web tab (Gemini, ChatGPT, Claude… signed in right inside the app, with Send PDF / page / selection) plus Chat and AI search (API key). Source: `desktop/` (Tauri 2), built on GitHub Actions (`.github/workflows/desktop.yml`).
+Open PDFs with **Open**, by dropping them on the window, or with "Open with Inkwell PDF" in the file manager. Save (Ctrl+S) and autosave write straight into the PDF wherever it is. The sidebar has the same Web tab (Gemini, ChatGPT, Claude… signed in right inside the app, with Send PDF / page / selection) plus Chat and AI search (API key). Source: `desktop/` (Electron: the same Chromium engine as Chrome and Brave, so pages, text selection and the AI sites behave as in the browser), built on GitHub Actions (`.github/workflows/desktop.yml`).
 
 ## Android app (.apk)
 
