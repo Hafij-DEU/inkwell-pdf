@@ -1,6 +1,6 @@
 [package]
 name = "inkwell-pdf"
-version = "0.7.5"
+version = "0.7.6"
 description = "Inkwell PDF: write on PDFs, comments, AI sidebar"
 authors = ["Hafij-DEU"]
 edition = "2021"

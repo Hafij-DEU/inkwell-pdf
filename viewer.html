@@ -263,6 +263,23 @@
       <div class="dlg-head"><h3>Settings</h3><button type="button" class="tb small" id="settings-close" title="Close (Esc)" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div>
       <label>Highlight fade <span class="hl-fade-row"><input id="set-hl-fade" type="range" min="0" max="90" step="5" value="0"><output id="hl-fade-val">0%</output></span></label>
       <p class="note"><span id="hl-fade-demo" class="hl-fade-demo">Highlighted text</span> 0% = full colour, higher = paler. Text under a highlight always stays sharp and black. Used for new highlights; saved right away.</p>
+      <h3>Appearance</h3>
+      <label>Theme
+        <select id="set-theme">
+          <option value="system">Follow the system</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <div id="set-glass-row" hidden>
+      <label>Glass
+        <select id="set-glass">
+          <option value="harbor">Follow Harbor Settings</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
+      <p class="note">The look Harbor Settings picks (Lumina Glass and its colours) for the toolbar, sidebars and menus. PDF pages are never tinted.</p>
+      </div>
       <div id="set-open-row" hidden>
       <h3>Opening PDFs</h3>
       <label>Open another PDF in

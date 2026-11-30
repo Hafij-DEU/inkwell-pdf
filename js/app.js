@@ -481,6 +481,57 @@ function showWelcome() {
   showRecent();
 }
 
+// ---- look: light/dark (setting "ui.theme": system | light | dark) and, in the desktop app,
+// Harbor Settings' glass (setting "ui.glass": harbor | off). Never applied to the PDF pages.
+let uiTheme = "system", uiGlass = "harbor", sysLook = {};
+const GNOME_ACCENT = { blue: "#3584e4", teal: "#2190a4", green: "#3a944a", yellow: "#c88800", orange: "#ed5b00",
+  red: "#e62d42", pink: "#d56199", purple: "#9141ac", slate: "#6f8396" };
+const LUMINA_HUE = { AURORA: "#8b5cf6", SUNSET: "#ec4899", OCEAN: "#3b82f6", CANDY: "#a78bfa", FOREST: "#14b8a6" };
+async function refreshLook() {
+  if (DESK) sysLook = (await D.look().catch(() => null)) || {};
+  applyLook();
+}
+function applyLook() {
+  const h = document.documentElement;
+  const sysDark = DESK ? sysLook._dark === "1" : matchMedia("(prefers-color-scheme: dark)").matches;
+  h.classList.toggle("theme-dark", uiTheme === "dark" || (uiTheme === "system" && sysDark));
+  const style = String(sysLook.style || "").toUpperCase();
+  const glass = DESK && uiGlass === "harbor" && !!style && !["NONE", "OFF"].includes(style);
+  h.classList.toggle("glass", glass);
+  h.classList.toggle("soft", glass && /^SOFT/i.test(sysLook.effect || ""));
+  // One hue: Lumina Colourful's middle colour, else the calm indigo.
+  let hue = "#6366f1";
+  if (sysLook.lumina === "COLOURFUL") {
+    const set = sysLook["lumina-colours"];
+    hue = set === "ACCENT" ? GNOME_ACCENT[sysLook._accent] || "#3584e4"
+      : set === "CUSTOM" && /^#[0-9a-f]{6}$/i.test(sysLook["lumina-colour"] || "") ? sysLook["lumina-colour"]
+      : LUMINA_HUE[set] || "#8b5cf6";
+  }
+  h.style.setProperty("--g-hue", hue);
+}
+function setTheme(v) {
+  uiTheme = ["system", "light", "dark"].includes(v) ? v : "system";
+  setSetting("ui.theme", uiTheme);
+  if ($("#set-theme")) $("#set-theme").value = uiTheme;
+  applyLook();
+}
+function setGlass(v) {
+  uiGlass = v === "off" ? "off" : "harbor";
+  setSetting("ui.glass", uiGlass);
+  if ($("#set-glass")) $("#set-glass").value = uiGlass;
+  applyLook();
+}
+async function initLook() {
+  $("#set-theme").onchange = (e) => setTheme(e.target.value);
+  $("#set-glass").onchange = (e) => setGlass(e.target.value);
+  $("#set-glass-row").hidden = !DESK;
+  setTheme(await P.getSetting("ui.theme", "system"));
+  setGlass(await P.getSetting("ui.glass", "harbor"));
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyLook);
+  await refreshLook();
+  if (DESK) { window.addEventListener("focus", refreshLook); setInterval(refreshLook, 15000); }
+}
+
 // ---- reopen closed PDFs (Ctrl+Shift+T), PDFs from last time, tab -> own window (desktop app)
 // Setting "closed.list": newest last, up to 15 paths. "session.tabs": { paths, active } of the
 // window used last. "open.restore": reopen those at start (default on).
@@ -3876,6 +3927,7 @@ async function init() {
   aiResetChat();
   initOpenMenu();
   if (DESK) setOpenMode(await P.getSetting("open.mode", "tab"));
+  await initLook();
   if (DESK) setWebSleep(await P.getSetting("web.sleep", 30));
   if (DESK) { setRestore(await P.getSetting("open.restore", true)); closedList = (await P.getSetting("closed.list", [])) || []; }
   showRecent();

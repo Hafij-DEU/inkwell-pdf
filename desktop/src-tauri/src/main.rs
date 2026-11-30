@@ -379,6 +379,40 @@ async fn web_close(app: AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// The desktop look the page follows: GNOME's light/dark and accent, and Harbor Settings'
+/// glass (~/.config/harbor/glass-inkwell-pdf, else glass; "global" or no key=value lines
+/// means glass-global). Keys as Harbor writes them, plus "_dark" ("1"/"0") and "_accent".
+#[tauri::command]
+fn look() -> std::collections::HashMap<String, String> {
+    use std::collections::HashMap;
+    let gs = |key: &str| {
+        std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", key])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().trim_matches('\'').to_string())
+            .unwrap_or_default()
+    };
+    let mut m: HashMap<String, String> = HashMap::new();
+    let dir = std::env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"))
+        .join("harbor");
+    let read = |n: &str| std::fs::read_to_string(dir.join(n)).ok();
+    let mut text = read("glass-inkwell-pdf").or_else(|| read("glass")).unwrap_or_default();
+    if !text.contains('=') {
+        text = read("glass-global").unwrap_or_default();
+    }
+    for line in text.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            m.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    m.insert("_dark".into(), if gs("color-scheme").contains("dark") { "1" } else { "0" }.into());
+    m.insert("_accent".into(), gs("accent-color"));
+    m
+}
+
 // WebKitGTK's own user agent ("... Version/60.5 Safari/605.1.15" on X11) makes Gemini
 // show the question but never answer. A normal Safari one works on Gemini and ChatGPT
 // (tested 2026-11-30). WebKitGTK is the Safari engine, so sites get what they expect.
@@ -542,7 +576,8 @@ fn main() {
             web_url,
             web_eval,
             web_use,
-            web_close
+            web_close,
+            look
         ])
         .run(tauri::generate_context!())
         .expect("error while running Inkwell PDF");

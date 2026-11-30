@@ -15,8 +15,8 @@
   color-scheme: light;
   font: 14px/1.45 system-ui, "Segoe UI", Ubuntu, Cantarell, sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+/* Dark: html.theme-dark, set by the page (Settings › Appearance: system / light / dark). */
+:root.theme-dark {
     --bg: #222327;
     --surface: #2b2c31;
     --surface-2: #323339;
@@ -27,7 +27,6 @@
     --accent-soft: #2f3a58;
     --canvas: #3a3b40;
     color-scheme: dark;
-  }
 }
 
 * { box-sizing: border-box; }
@@ -373,3 +372,51 @@ body:not(.desktop) .desktop-only { display: none !important; }
 .font-menu .font-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .font-none { font-size: 12px; color: var(--muted); padding: 6px 10px; margin: 0; }
 #font-local { color: var(--accent); font-weight: 600; }
+
+/* ---------- Lumina Glass: the desktop app follows Harbor Settings' glass (html.glass).
+   Only the app around the PDF: the grey desk and the pages keep their own colours. ---------- */
+html.glass {
+  --g-hue: #6366f1;
+  --g-back: linear-gradient(135deg, color-mix(in srgb, var(--g-hue) 14%, #f4f2ff) 0%, color-mix(in srgb, var(--g-hue) 9%, #eef1ff) 60%, #f3f6ff 100%);
+  --g-card: linear-gradient(180deg, rgba(255,255,255,.80), rgba(255,255,255,.62));
+  --g-bar: rgba(255,255,255,.88);
+  --g-rim: rgba(255,255,255,.9);
+  --g-edge: inset 0 1px 0 rgba(255,255,255,.95);
+  --g-shadow: 0 10px 24px -12px rgba(76,61,180,.30), 0 2px 6px -2px rgba(76,61,180,.10);
+  --surface: rgba(255,255,255,.74);
+  --surface-2: rgba(255,255,255,.56);
+  --border: color-mix(in srgb, var(--g-hue) 18%, transparent);
+  --accent: color-mix(in srgb, var(--g-hue) 85%, #1e1b3a);
+  --accent-soft: color-mix(in srgb, var(--g-hue) 16%, #ffffff);
+}
+html.glass.theme-dark {
+  --g-back: linear-gradient(135deg, color-mix(in srgb, var(--g-hue) 16%, #15142a) 0%, color-mix(in srgb, var(--g-hue) 10%, #141830) 60%, #11162a 100%);
+  --g-card: linear-gradient(180deg, rgba(62,60,98,.66), rgba(40,40,70,.56));
+  --g-bar: rgba(28,28,50,.90);
+  --g-rim: rgba(255,255,255,.10);
+  --g-edge: inset 0 1px 0 rgba(255,255,255,.10);
+  --g-shadow: 0 10px 24px -12px rgba(0,0,0,.55);
+  --surface: rgba(52,50,84,.74);
+  --surface-2: rgba(255,255,255,.06);
+  --border: color-mix(in srgb, var(--g-hue) 24%, transparent);
+  --accent: color-mix(in srgb, var(--g-hue) 70%, #ffffff);
+  --accent-soft: color-mix(in srgb, var(--g-hue) 26%, #1b1a33);
+}
+/* Soft: flat frosted, no sheen, faint rim, almost no shadow. */
+html.glass.soft { --g-card: rgba(255,255,255,.70); --g-rim: rgba(255,255,255,.5); --g-edge: 0 0 #0000; --g-shadow: 0 1px 2px rgba(76,61,180,.06); }
+html.glass.soft.theme-dark { --g-card: rgba(46,44,76,.64); --g-rim: rgba(255,255,255,.05); --g-shadow: 0 1px 2px rgba(0,0,0,.2); }
+html.glass body { background: var(--g-back); }
+html.glass #toolbar { background: var(--g-bar); border-bottom: 1px solid var(--border); }
+html.glass #tabs { background: transparent; }
+html.glass #thumbs, html.glass #ai {
+  background: var(--g-card); border: 1px solid var(--g-rim); border-radius: 14px; margin: 8px;
+  box-shadow: var(--g-edge), var(--g-shadow);
+}
+html.glass #splitter { background: transparent; }
+html.glass .menu, html.glass #selbar, html.glass #settings-dlg {
+  background: var(--g-bar); border: 1px solid var(--g-rim); box-shadow: var(--g-edge), var(--g-shadow);
+  backdrop-filter: blur(20px);
+}
+/* The PDF area keeps the plain look. */
+html.glass #viewer { --surface: #ffffff; --surface-2: #f7f7f8; --border: #d9d9de; border-radius: 14px 14px 0 0; margin-top: 8px; }
+html.glass.theme-dark #viewer { --surface: #2b2c31; --surface-2: #323339; --border: #44454d; }
