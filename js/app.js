@@ -38,7 +38,7 @@ const S = {
   pages: [],          // per page DOM state
   items: new Map(),   // page index -> items
   scale: 1.25, fit: true,
-  tool: "pen",
+  tool: "select",
   color: { pen: "#000000", highlighter: "#ffd800", text: "#000000", note: "#ffd800" },
   widthIdx: { pen: 1, highlighter: 1, eraser: 1 },
   textSize: 14,       // font size for new text (pt), setting "text.size"
@@ -3749,7 +3749,7 @@ function wire() {
   $("#web-send-sel").onmousedown = (e) => e.preventDefault(); // keep the PDF selection
   $("#web-send-sel").onclick = webSendSelection;
   $("#ai-settings").addEventListener("submit", saveSettings);
-  $("#set-cancel").onclick = () => showAiPane("home");
+  $("#set-cancel").onclick = () => $("#settings-dlg").close();
   $("#set-web-site").replaceChildren(...[...$("#web-site").options].map((o) => new Option(o.textContent, o.value)));
   $("#set-web-site").onchange = (e) => { $("#web-site").value = e.target.value; P.setSetting("web.site", e.target.value); delete $("#web-frame").dataset.site; };
   $("#web-frame").addEventListener("load", (e) => { e.target.dataset.ready = "1"; });
@@ -3920,7 +3920,7 @@ async function init() {
   }
   setAiOpen(await P.getSetting("ui.ai", true));
   applyAiTabs();
-  setTool(await P.getSetting("tool", "pen"));
+  setTool("select"); // Inkwell always starts in Select text (the owner's choice); pen etc. are one key away
   hlFade = Math.min(0.9, Math.max(0, +(await P.getSetting("hl.fade", 0)) || 0));
   syncHlFadeUi();
   await loadAiSettings();

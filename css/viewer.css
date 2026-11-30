@@ -167,6 +167,7 @@ body.tool-move .page > canvas.ink.over-handle { cursor: nwse-resize; }
 #recent small { color: var(--muted); white-space: nowrap; }
 button.primary, #ai-settings button { height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; }
 button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+#ai-settings button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; } /* beats "#ai-settings button" */
 #drop-hint { display: none; position: absolute; inset: 12px; border: 3px dashed #fff; border-radius: 14px; color: #fff; font-size: 22px; font-weight: 600; place-items: center; background: rgba(47,95,208,.35); pointer-events: none; z-index: 10; }
 body.dragging #drop-hint { display: grid; }
 
@@ -271,6 +272,7 @@ details[open] { display: flex; flex-direction: column; gap: 8px; }
 #selbar .hl-custom { position: relative; display: inline-block; cursor: pointer; box-sizing: border-box; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
 #selbar .hl-custom.active { background: var(--c); }
 #selbar .hl-custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+#selbar .hl-custom { overflow: hidden; } /* WebKitGTK draws the hidden colour input wider than the dot */
 
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 8px; z-index: 30; box-shadow: 0 4px 16px rgba(0,0,0,.3); max-width: 80vw; }
 #toast[hidden] { display: none; }
@@ -413,6 +415,8 @@ html.glass #thumbs, html.glass #ai {
   box-shadow: var(--g-edge), var(--g-shadow);
 }
 html.glass #splitter { background: transparent; }
+html.glass #selbar { color: var(--text); } /* the plain bar is dark with light text; on glass it is light */
+html.glass #selbar .hl-dot.active { border-color: #fff; }
 html.glass .menu, html.glass #selbar, html.glass #settings-dlg {
   background: var(--g-bar); border: 1px solid var(--g-rim); box-shadow: var(--g-edge), var(--g-shadow);
   backdrop-filter: blur(20px);
