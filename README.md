@@ -6,7 +6,7 @@ Xournal++-style PDF annotator for Chrome, Brave and Edge with an AI sidebar (Ope
 The same editor as its own app, no browser needed. Download `inkwell-pdf_<version>_amd64.deb` from the latest release and install it:
 
 ```bash
-sudo apt install ./inkwell-pdf_0.8.2_amd64.deb
+sudo apt install ./inkwell-pdf_0.8.3_amd64.deb
 ```
 
 Open PDFs with **Open**, by dropping them on the window, or with "Open with Inkwell PDF" in the file manager. Save (Ctrl+S) and autosave write straight into the PDF wherever it is. The sidebar has the same Web tab (Gemini, ChatGPT, Claude… signed in right inside the app, with Send PDF / page / selection) plus Chat and AI search (API key). Source: `desktop/` (Electron: the same Chromium engine as Chrome and Brave, so pages, text selection and the AI sites behave as in the browser), built on GitHub Actions (`.github/workflows/desktop.yml`).
@@ -36,6 +36,7 @@ Click the toolbar icon to open the viewer. On a PDF tab, the icon reopens that P
 ## Features
 - PDF links and local PDFs (file://) open in Inkwell instead of the browser's own viewer. Turn this off by right-clicking the toolbar icon and unticking "Open PDFs in Inkwell automatically". For local files, turn on "Allow access to file URLs" for Inkwell on the extensions page. Add `#noinkwell` to a PDF address to use the browser's viewer once.
 - Pages with thumbnails, zoom (Ctrl+wheel), find (Ctrl+F), text selection.
+- Read aloud (speaker button, Ctrl+Shift+U), like Edge's: from the selection or the top of the visible page, sentence and word highlighted, the page scrolls along; Space pauses, Esc stops, speed 0.5–2.5×. The desktop app reads with Piper, natural offline voices for 41 languages downloaded once in Settings → Read aloud (Download, Update, Import .onnx voice files, Delete; deleting the last voice removes Piper completely). The extension uses the browser's voices (Edge's natural voices in Edge).
 - Remembers where you left off: each PDF reopens at the same page and scroll position, and the Web tab reopens the chat (e.g. the Gemini conversation) you had open with that PDF, also after a browser restart.
 - Save (Ctrl+S) and autosave replace the PDF you opened; Save as (Ctrl+Shift+S) makes a copy. For PDFs opened from disk (file://), allow their folder once (Settings → Saving, or the prompt on first save); Downloads, Documents, Desktop or a drive folder work, the whole Home folder is blocked by the browser.
 - Sidebar Web tab (default): Gemini (default), ChatGPT, Claude, Microsoft Copilot, Perplexity, DeepSeek, Grok or Mistral Le Chat with your own login; pick it in Settings → Sidebar (the only place to change it). Chat and AI search tabs (API key) can be turned off there; with Chat off or no key, Ask AI / Explain / Translate send the selection to the web AI.

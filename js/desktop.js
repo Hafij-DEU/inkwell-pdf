@@ -115,6 +115,19 @@ const electronD = E ? {
   onWebSave: (fn) => E.onWebSave(fn),
   /** Settings and notes of the older WebKit build, once (null after that). */
   takeImport: () => E.takeImport(),
+  /** Read aloud with Piper (offline voices). */
+  piper: {
+    status: () => E.piperStatus(),
+    install: (id) => clean(E.piperInstall(id)),
+    remove: (id) => clean(E.piperRemove(id)),
+    installProgram: () => clean(E.piperProgram()),
+    checkUpdates: () => clean(E.piperCheck()),
+    importFiles: () => clean(E.piperImport()),
+    removeAll: () => clean(E.piperRemoveAll()),
+    async speak(id, text, rate) { const b = await clean(E.piperSpeak(id, text, rate)); return b ? new Uint8Array(b) : null; },
+    stop: () => E.piperStop(),
+    onProgress: (fn) => E.onPiperProgress(fn),
+  },
   importDone: () => E.importDone(),
 } : null;
 

@@ -8,6 +8,7 @@ import { renderMarkdown } from "./md.js";
 import * as AI from "./ai.js";
 import { D, fileUrl, urlPath, baseName } from "./desktop.js";
 import { initFontPicker } from "./fonts.js";
+import { initReadAloud } from "./readaloud.js";
 
 const PDFJS = new URL("../vendor/pdfjs/", import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs";
@@ -3193,12 +3194,15 @@ function showAiPane(name) {
 }
 
 /** Settings: a dialog opened from the toolbar (it used to be a pane of the AI sidebar). */
-function openSettings() {
+let RA = null; // read aloud
+function openSettings(section) {
   fillSettings();
+  RA?.fillSettings();
   renderFolders();
   $("#settings-dlg").showModal();
   webPlaced = "";
   placeWeb(); // the chat view would sit on top of the dialog
+  if (section === "read") $("#set-read-h")?.scrollIntoView({ block: "start" });
 }
 
 function applyAiTabs() {
@@ -3996,6 +4000,7 @@ function wire() {
   initSelectionGuard();
   initMouseButtons();
   initIntro();
+  RA = initReadAloud({ S, $, renderPage, viewer, toast, getSetting: P.getSetting, setSetting: P.setSetting, D, openSettings });
   initSnapSelect();
   document.addEventListener("mouseup", (e) => {
     if (S.tool !== "select" || e.target.closest("#selbar, #ai, #toolbar")) return;
@@ -4040,6 +4045,7 @@ function wire() {
     if (!a || !selInfo) return;
     const q = { text: selInfo.text.slice(0, 4000), page: selInfo.page };
     if (a === "copy") { copySelection(); return; }
+    if (a === "read") { hideSelbar(); RA?.start(true); return; }
     hideSelbar();
     if (a === "underline" || a === "strike") return lineSelection(a);
     if (a === "unhighlight") return removeSelHighlights();
@@ -4058,7 +4064,7 @@ function wire() {
   // AI panel
   $("#btn-ai").onclick = () => setAiOpen(document.body.classList.contains("no-ai"), true);
   $("#ai-close").onclick = () => setAiOpen(false);
-  $("#btn-settings").onclick = openSettings;
+  $("#btn-settings").onclick = () => openSettings();
   $("#settings-close").onclick = () => $("#settings-dlg").close();
   $("#settings-dlg").addEventListener("close", () => { webPlaced = ""; placeWeb(); });
   $("#ai-model-line").onclick = () => showAiPane("settings");
@@ -4175,6 +4181,7 @@ function wire() {
       else if (k === "s") { e.preventDefault(); if (e.altKey) saveXopp(); else if (e.shiftKey) saveAs(); else saveToFile(true); }
       else if (k === "e") { e.preventDefault(); exportPdf(); }
       else if (k === "j") { e.preventDefault(); $("#btn-ai").click(); }
+      else if (k === "u" && e.shiftKey) { e.preventDefault(); RA?.on ? RA.stop() : RA?.start(true); }
       else if (k === "f") { if (S.pdf) { e.preventDefault(); $("#find-input").focus(); $("#find-input").select(); } }
       else if (isTyping(e)) return;
       else if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }

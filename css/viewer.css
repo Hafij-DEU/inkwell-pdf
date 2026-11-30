@@ -275,6 +275,28 @@ details summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-
 details[open] { display: flex; flex-direction: column; gap: 8px; }
 
 /* selection bar */
+/* Read aloud */
+::highlight(ra-sent) { background-color: rgba(255, 196, 0, .22); }
+::highlight(ra-word) { background-color: rgba(255, 160, 0, .55); }
+#readbar { position: fixed; z-index: 21; display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-radius: 14px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: 0 6px 20px rgba(0,0,0,.22);
+  transform: translateX(-50%); max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: center; }
+#readbar[hidden] { display: none; }
+#readbar #ra-play svg { width: 22px; height: 22px; }
+#readbar #ra-play .ic-play, #readbar #ra-play.paused .ic-pause { display: none; }
+#readbar #ra-play.paused .ic-play { display: block; }
+#readbar select { max-width: 230px; }
+#readbar .ra-rate { display: flex; align-items: center; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; margin: 0 4px; }
+#readbar .ra-rate input { width: 90px; }
+.ra-voices { display: grid; gap: 6px; margin: 6px 0; }
+.ra-voice-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ra-voice-btns { display: flex; gap: 6px; flex: none; }
+.ra-sub { font-size: 12.5px; font-weight: 600; margin: 10px 0 2px; }
+.ra-add { display: flex; gap: 6px; align-items: center; }
+.ra-add select { flex: 1; min-width: 0; }
+.ra-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+#set-read-voices .chip.primary-chip { background: var(--accent); color: #fff; border-color: var(--accent); }
+.chip:disabled { opacity: .5; cursor: default; }
 #selbar { position: fixed; z-index: 20; display: flex; gap: 4px; background: var(--text); color: var(--bg); border-radius: 12px; padding: 5px 6px; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
 #selbar[hidden] { display: none; }
 #selbar .sel-mark { padding: 0 10px; font-weight: 600; font-size: 16px; }
@@ -444,7 +466,7 @@ html.glass #thumbs, html.glass #ai {
 html.glass #splitter { background: transparent; }
 html.glass #selbar { color: var(--text); } /* the plain bar is dark with light text; on glass it is light */
 html.glass #selbar .hl-dot.active { border-color: #fff; }
-html.glass .menu, html.glass #selbar, html.glass #settings-dlg, html.glass #intro-dlg {
+html.glass .menu, html.glass #selbar, html.glass #readbar, html.glass #settings-dlg, html.glass #intro-dlg {
   background: var(--g-bar); border: 1px solid var(--g-rim); box-shadow: var(--g-edge), var(--g-shadow);
   backdrop-filter: blur(20px);
 }

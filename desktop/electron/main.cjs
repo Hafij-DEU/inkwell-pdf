@@ -260,6 +260,20 @@ handle("font_file", async (_e, family, bold, italic) => {
   return fs.promises.readFile(file);
 });
 
+// Read aloud: Piper offline voices (downloaded when the user asks for one).
+const piper = require("./piper.cjs").create({ app, net, dialog });
+handle("piper_status", () => piper.status());
+const progress = (e) => (p) => { if (!e.sender.isDestroyed()) e.sender.send("piper-progress", p); };
+handle("piper_install", (e, id) => piper.install(String(id), progress(e)));
+handle("piper_program", (e) => piper.installProgram(progress(e)));
+handle("piper_check", (e) => piper.checkUpdates(progress(e)));
+handle("piper_import", (e) => piper.importFiles(BrowserWindow.fromWebContents(e.sender)));
+handle("piper_remove", (_e, id) => piper.remove(String(id)));
+handle("piper_remove_all", () => piper.removeAll());
+handle("piper_speak", (_e, id, text, rate) => piper.speak(String(id), String(text), rate));
+handle("piper_stop", () => piper.stop());
+app.on("will-quit", () => piper.cleanup());
+
 // The desktop look: GNOME's light/dark and accent, and Harbor Settings' glass
 // (~/.config/harbor/glass-inkwell-pdf, else glass; no key=value lines means glass-global).
 handle("look", () => {

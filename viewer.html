@@ -113,6 +113,7 @@
     <button class="tb small" id="find-prev" title="Previous (Shift+Enter)"><svg><use href="#i-up"/></svg></button>
     <button class="tb small" id="find-next" title="Next (Enter)"><svg><use href="#i-down"/></svg></button>
   </div>
+  <button class="tb" id="btn-read" title="Read aloud (Ctrl+Shift+U)" aria-label="Read aloud"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18.3 6.3a8 8 0 0 1 0 11.4"/></svg></button>
   <button class="tb" id="btn-help" title="How to use Inkwell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17h.01"/></svg></button>
   <button class="tb" id="btn-settings" title="Settings"><svg><use href="#i-settings"/></svg></button>
   <button class="tb ai-toggle" id="btn-ai" title="AI sidebar (Ctrl+J)"><svg><use href="#i-ai"/></svg><span>AI</span></button>
@@ -244,8 +245,17 @@
   <button role="menuitem" data-m="xopp">Save a .xopp copy<kbd>Ctrl+Alt+S</kbd></button>
 </div>
 
+<div id="readbar" hidden role="toolbar" aria-label="Read aloud">
+  <button class="tb small" id="ra-prev" title="Previous sentence" aria-label="Previous sentence"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+  <button class="tb" id="ra-play" title="Pause (Space)" aria-label="Pause"><svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg><svg class="ic-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15L19.5 12z"/></svg></button>
+  <button class="tb small" id="ra-next" title="Next sentence" aria-label="Next sentence"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14L14.5 12z"/></svg></button>
+  <select id="ra-voice" title="Voice" aria-label="Voice"></select>
+  <label class="ra-rate" title="Reading speed"><input type="range" id="ra-rate" min="0.5" max="2.5" step="0.1" value="1" aria-label="Reading speed"><span id="ra-rate-val">1.0×</span></label>
+  <button class="tb small" id="ra-close" title="Stop reading (Esc)" aria-label="Stop reading"><svg><use href="#i-close"/></svg></button>
+</div>
 <div id="selbar" hidden>
   <button data-a="copy" title="Copy the text" aria-label="Copy">Copy</button>
+  <button data-a="read" id="sel-read" title="Read aloud from here (Ctrl+Shift+U)">Read aloud</button>
   <button data-a="ask">Ask AI</button>
   <button data-a="explain">Explain</button>
   <button data-a="translate">Translate</button>
@@ -286,6 +296,10 @@
     <section>
       <h4>Move around</h4>
       <p><kbd>Ctrl</kbd>+wheel or pinch to zoom · <kbd>Ctrl</kbd>+<kbd>F</kbd> to find · <kbd>F9</kbd> page previews · <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> undo and redo.</p>
+    </section>
+    <section>
+      <h4>Read aloud</h4>
+      <p>The speaker button (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd>) reads from the top of the page you see, or from selected text, and highlights each sentence and word. <kbd>Space</kbd> pauses, <kbd>Esc</kbd> stops. In the desktop app, download a natural offline voice once in Settings → Read aloud.</p>
     </section>
     <section>
       <h4>Save</h4>
@@ -352,6 +366,22 @@
       <p class="note">Tools the buttons switch between, in this order:</p>
       <div id="set-mb-tools" class="mb-tools"></div>
       <p class="note">Press the scroll wheel down over the PDF to switch tools. Side buttons are the extra ones on the side of some mice; a DPI button changes the mouse's speed inside the mouse and can't be used. Saved right away.</p>
+      <h3 id="set-read-h">Read aloud</h3>
+      <p class="note">Click the speaker in the toolbar (or select text and pick Read aloud, or press Ctrl+Shift+U). Space pauses, Esc stops. Reading starts at the selection or at the top of the page you see.</p>
+      <div id="set-read-piper">
+        <p class="note">Natural voices that work offline (Piper). Each one is downloaded once; the first one also fetches the Piper program (26 MB). Read aloud needs at least one.</p>
+        <div class="ra-sub">Your offline voices</div>
+        <div id="set-read-voices" class="ra-voices"></div>
+        <div class="ra-sub">Add a voice</div>
+        <div class="ra-add"><select id="set-read-avail" aria-label="Voice to download"></select><button type="button" class="chip" id="set-read-dl">Download</button></div>
+        <p class="note" id="set-read-list-note"></p>
+        <div class="ra-actions">
+          <button type="button" class="chip" id="set-read-import" title="Add .onnx voice files you already have (each with its .onnx.json next to it)">Import voice file…</button>
+          <button type="button" class="chip" id="set-read-check" title="Look for newer versions of your voices">Check for updates</button>
+          <button type="button" class="chip" id="set-read-delall" title="Delete the Piper program and every offline voice">Delete all</button>
+        </div>
+        <p class="note" id="set-read-progress" aria-live="polite"></p>
+      </div>
       <div id="set-open-row" hidden>
       <h3>Opening PDFs</h3>
       <label>Open another PDF in
