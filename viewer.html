@@ -81,6 +81,10 @@
     <button class="tb tsize" data-size="10" title="Small text (10 pt)">S</button>
     <button class="tb tsize" data-size="14" title="Medium text (14 pt)">M</button>
     <button class="tb tsize" data-size="20" title="Large text (20 pt)">L</button>
+    <button class="tb tstyle" data-st="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+    <button class="tb tstyle" data-st="italic" title="Italic (Ctrl+I)"><i style="font-family:serif">I</i></button>
+    <button class="tb tstyle" data-st="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+    <button class="tb tstyle" data-st="strike" title="Strikethrough"><s>S</s></button>
     <button type="button" class="tb font-btn" id="font-btn" aria-haspopup="listbox" title="Font">Default (Sans)</button>
     <input id="text-size" type="number" min="4" max="144" step="1" value="14" title="Font size in points (type any size, Enter)" aria-label="Font size">
     <button class="tb" id="text-scale" aria-pressed="false" title="Resize mode. Off: dragging the box corner re-wraps the text. On: the text grows and shrinks with the box. Shift while dragging flips it."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5h10v2M9 5v12M7 17h4"/><path d="M14 13l6 6M20 15v4h-4"/></svg></button>
@@ -109,6 +113,7 @@
     <button class="tb small" id="find-prev" title="Previous (Shift+Enter)"><svg><use href="#i-up"/></svg></button>
     <button class="tb small" id="find-next" title="Next (Enter)"><svg><use href="#i-down"/></svg></button>
   </div>
+  <button class="tb" id="btn-help" title="How to use Inkwell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17h.01"/></svg></button>
   <button class="tb" id="btn-settings" title="Settings"><svg><use href="#i-settings"/></svg></button>
   <button class="tb ai-toggle" id="btn-ai" title="AI sidebar (Ctrl+J)"><svg><use href="#i-ai"/></svg><span>AI</span></button>
 </header>
@@ -125,7 +130,7 @@
         <h1>Inkwell PDF</h1>
         <p>Write on PDFs with pen and highlighter, then ask the AI about them.</p>
         <button class="primary" id="welcome-open">Open a PDF</button>
-        <p class="hint">or drop a .pdf / .xopp file here</p>
+        <p class="hint">or drop a .pdf / .xopp file here · <a href="#" id="welcome-help">How to use Inkwell</a></p>
         <div id="url-prompt" hidden>
           <p id="url-msg"></p>
           <button class="primary" id="url-allow">Allow and open</button>
@@ -258,6 +263,42 @@
 <div id="toast" role="status" hidden></div>
 <input type="file" id="file-input" accept=".pdf,.xopp,application/pdf" multiple hidden>
 <input type="file" id="image-input" accept="image/*" hidden>
+<dialog id="intro-dlg" aria-labelledby="intro-title">
+  <div class="dlg-head"><h3 id="intro-title">How to use Inkwell PDF</h3><button type="button" class="tb small" id="intro-close" title="Close (Esc)" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+  <div class="intro-body">
+    <section>
+      <h4>Open</h4>
+      <p>Open button or <kbd>Ctrl</kbd>+<kbd>O</kbd>, drop a PDF on the window, or use <i>Open with Inkwell PDF</i> in your file manager. A <b>.xopp</b> file (Xournal++) opens with its PDF.</p>
+    </section>
+    <section>
+      <h4>Tools</h4>
+      <ul>
+        <li><b>Select text</b> <kbd>V</kbd> — drag from anywhere, even the margin. A bar offers Copy, Ask AI, Explain, Translate and Highlight.</li>
+        <li><b>Pen</b> <kbd>P</kbd> — write and draw; a stylus draws with pressure.</li>
+        <li><b>Highlighter</b> <kbd>H</kbd> — start on text to mark the text exactly; start elsewhere to draw freely; hold <kbd>Ctrl</kbd> for a straight line.</li>
+        <li><b>Eraser</b> <kbd>E</kbd> — removes whole strokes and items.</li>
+        <li><b>Text</b> <kbd>T</kbd> — click for a text box, drag to set its width.</li>
+        <li><b>Comment</b> <kbd>N</kbd> — click the page to add a note.</li>
+        <li><b>Select and move</b> <kbd>M</kbd> — drag ink, text or images; the corner resizes; <kbd>Delete</kbd> removes.</li>
+      </ul>
+      <p>Press the <b>scroll wheel</b> over the page to switch tools (Settings › Mouse buttons picks which).</p>
+    </section>
+    <section>
+      <h4>Move around</h4>
+      <p><kbd>Ctrl</kbd>+wheel or pinch to zoom · <kbd>Ctrl</kbd>+<kbd>F</kbd> to find · <kbd>F9</kbd> page previews · <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> undo and redo.</p>
+    </section>
+    <section>
+      <h4>Save</h4>
+      <p><kbd>Ctrl</kbd>+<kbd>S</kbd> saves your ink into the PDF; <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> saves a copy. The menu next to Save can keep the ink in a separate .xopp file instead, and the round-arrow button turns autosave on.</p>
+    </section>
+    <section>
+      <h4>Ask AI</h4>
+      <p><kbd>Ctrl</kbd>+<kbd>J</kbd> opens the sidebar. <b>Web</b> uses an AI site you sign in to once (Gemini, ChatGPT…): <i>Send PDF</i>, <i>Send page</i> or <i>Send selection</i> fill its prompt box, and nothing is sent until you press Send there. <b>Chat</b> and <b>AI search</b> need an API key (Settings).</p>
+    </section>
+  </div>
+  <div class="intro-foot"><button type="button" class="primary" id="intro-ok">Start</button></div>
+</dialog>
+
 <dialog id="settings-dlg" aria-label="Settings">
     <form id="ai-settings" class="ai-pane">
       <div class="dlg-head"><h3>Settings</h3><button type="button" class="tb small" id="settings-close" title="Close (Esc)" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div>
@@ -280,6 +321,37 @@
       </label>
       <p class="note">The look Harbor Settings picks (Lumina Glass and its colours) for the toolbar, sidebars and menus. PDF pages are never tinted.</p>
       </div>
+      <h3>Mouse buttons</h3>
+      <label>Wheel press (middle click) on the page
+        <select id="set-mb-mid">
+          <option value="next">Next tool in the list</option>
+          <option value="prev">Previous tool in the list</option>
+          <option value="undo">Undo</option>
+          <option value="redo">Redo</option>
+          <option value="none">Nothing</option>
+        </select>
+      </label>
+      <label>Back side button
+        <select id="set-mb-back">
+          <option value="next">Next tool in the list</option>
+          <option value="prev">Previous tool in the list</option>
+          <option value="undo">Undo</option>
+          <option value="redo">Redo</option>
+          <option value="none">Nothing</option>
+        </select>
+      </label>
+      <label>Forward side button
+        <select id="set-mb-fwd">
+          <option value="next">Next tool in the list</option>
+          <option value="prev">Previous tool in the list</option>
+          <option value="undo">Undo</option>
+          <option value="redo">Redo</option>
+          <option value="none">Nothing</option>
+        </select>
+      </label>
+      <p class="note">Tools the buttons switch between, in this order:</p>
+      <div id="set-mb-tools" class="mb-tools"></div>
+      <p class="note">Press the scroll wheel down over the PDF to switch tools. Side buttons are the extra ones on the side of some mice; a DPI button changes the mouse's speed inside the mouse and can't be used. Saved right away.</p>
       <div id="set-open-row" hidden>
       <h3>Opening PDFs</h3>
       <label>Open another PDF in

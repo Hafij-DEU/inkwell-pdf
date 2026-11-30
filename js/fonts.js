@@ -78,13 +78,14 @@ async function localGranted() {
 }
 
 /** The font file of an installed family (for embedding into the PDF), or null. */
-export async function fontBytes(name) {
+export async function fontBytes(name, bold = false, italic = false) {
   if (!name || name === DEFAULT_FONT) return null;
-  if (D) return D.fontFile(name);
+  if (D) return D.fontFile(name, bold, italic);
   if (!(await localGranted())) return null;
   const faces = local.get(name);
   if (!faces) return null;
-  const f = faces.find((x) => /^(regular|normal|book|roman)$/i.test(x.style)) || faces[0];
+  const want = (x) => /bold|black|heavy|semibold/i.test(x.style) === bold && /italic|oblique/i.test(x.style) === italic;
+  const f = (bold || italic ? faces.find(want) : null) || faces.find((x) => /^(regular|normal|book|roman)$/i.test(x.style)) || faces[0];
   try { return new Uint8Array(await (await f.blob()).arrayBuffer()); } catch { return null; }
 }
 

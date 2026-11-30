@@ -12,7 +12,7 @@ import {
   setGraphicsState, beginText, endText, setFontAndSize, showText, drawObject,
   PDFName, PDFNumber, PDFArray, PDFDict, PDFString, PDFHexString, AFRelationship,
 } from "../vendor/pdf-lib.esm.min.js";
-import { textLines, textBaselineOffset, itemBounds, textFont, DEFAULT_FONT, NOTE_SIZE, NOTE_PATH, NOTE_LINES } from "./ink.js";
+import { textLines, textBaselineOffset, itemBounds, textFont, drawTextDeco, DEFAULT_FONT, NOTE_SIZE, NOTE_PATH, NOTE_LINES } from "./ink.js";
 import { fontBytes } from "./fonts.js";
 
 export const NOTES_FILE = "inkwell-notes.json";
@@ -40,6 +40,7 @@ async function textPng(it) {
   ctx.fillStyle = `rgba(${it.color.slice(0, 3).map((v) => Math.round(v * 255)).join(",")},${it.color[3] ?? 1})`;
   const off = textBaselineOffset(it) * scale;
   lines.forEach((l, i) => ctx.fillText(l, 0, i * lh + off));
+  drawTextDeco(ctx, it, lines, 0, 0, scale);
   const blob = await c.convertToBlob({ type: "image/png" });
   return { bytes: new Uint8Array(await blob.arrayBuffer()), w: c.width / scale, h: c.height / scale };
 }
@@ -54,11 +55,12 @@ let fontSource = fontBytes;
 export function setFontSource(fn) { fontSource = fn; }
 let fontkitP = null;
 const fontkit = () => (fontkitP ||= import("../vendor/fontkit.esm.min.js").then((m) => m.default));
-function standardFont(name) {
+function standardFont(name, bold = false, italic = false) {
   const n = String(name || DEFAULT_FONT).toLowerCase();
-  if (/^(sans|sans-serif|system-ui|helvetica|arial|liberation sans|nimbus sans( l)?|arimo)$/.test(n)) return StandardFonts.Helvetica;
-  if (/^(serif|times|times new roman|liberation serif|nimbus roman( no9 l)?|tinos)$/.test(n)) return StandardFonts.TimesRoman;
-  if (/^(monospace|courier|courier new|liberation mono|nimbus mono( ps| l)?|cousine)$/.test(n)) return StandardFonts.Courier;
+  const pick = (base, b, i, bi) => (bold && italic ? StandardFonts[bi] : bold ? StandardFonts[b] : italic ? StandardFonts[i] : StandardFonts[base]);
+  if (/^(sans|sans-serif|system-ui|helvetica|arial|liberation sans|nimbus sans( l)?|arimo)$/.test(n)) return pick("Helvetica", "HelveticaBold", "HelveticaOblique", "HelveticaBoldOblique");
+  if (/^(serif|times|times new roman|liberation serif|nimbus roman( no9 l)?|tinos)$/.test(n)) return pick("TimesRoman", "TimesRomanBold", "TimesRomanItalic", "TimesRomanBoldItalic");
+  if (/^(monospace|courier|courier new|liberation mono|nimbus mono( ps| l)?|cousine)$/.test(n)) return pick("Courier", "CourierBold", "CourierOblique", "CourierBoldOblique");
   return null;
 }
 
@@ -66,15 +68,15 @@ function standardFont(name) {
 class Shared {
   constructor(pdf) { this.pdf = pdf; this.gs = new Map(); this.imgs = new Map(); this.fonts = new Map(); }
   /** The PDF font for a text box font name, or null (then the text is drawn as a picture). */
-  font(name) {
-    const key = name || DEFAULT_FONT;
-    if (!this.fonts.has(key)) this.fonts.set(key, this.loadFont(key).catch(() => null));
+  font(name, bold = false, italic = false) {
+    const key = `${name || DEFAULT_FONT}|${!!bold}|${!!italic}`;
+    if (!this.fonts.has(key)) this.fonts.set(key, this.loadFont(name || DEFAULT_FONT, !!bold, !!italic).catch(() => null));
     return this.fonts.get(key);
   }
-  async loadFont(name) {
-    const std = standardFont(name);
+  async loadFont(name, bold, italic) {
+    const std = standardFont(name, bold, italic);
     if (std) return this.pdf.embedFont(std);
-    const bytes = fontSource ? await fontSource(name) : null;
+    const bytes = fontSource ? await fontSource(name, bold, italic) : null;
     if (!bytes?.length) return null;
     const cff = bytes[0] === 0x4f && bytes[1] === 0x54 && bytes[2] === 0x54 && bytes[3] === 0x4f; // "OTTO"
     if (cff && bytes.length > 3e6) return null; // CFF fonts are embedded whole: too big
@@ -143,7 +145,7 @@ async function itemOps(it, inv, shared, res) {
     }
     ops.push(popGraphicsState());
   } else if (it.type === "text") {
-    const font = await shared.font(it.font);
+    const font = await shared.font(it.font, it.bold, it.italic);
     const lines = textLines(it);
     let vector = !!font;
     try {
@@ -161,11 +163,20 @@ async function itemOps(it, inv, shared, res) {
           concatTransformationMatrix(1, 0, 0, -1, it.x, it.y + i * lh + off));
         if (alpha < 0.999) ops.push(setGraphicsState(res.gs(shared.gstate(alpha, false))));
         ops.push(setFillingRgbColor(it.color[0], it.color[1], it.color[2]), beginText(),
-          setFontAndSize(fname, it.size), showText(font.encodeText(line)), endText(), popGraphicsState());
+          setFontAndSize(fname, it.size), showText(font.encodeText(line)), endText());
+        const w = (it.underline || it.strike) && line.trim() ? font.widthOfTextAtSize(line.replace(/\s+$/, ""), it.size) : 0;
+        if (w) {
+          // Glyph space here: y up from the baseline.
+          ops.push(setStrokingRgbColor(it.color[0], it.color[1], it.color[2]), setLineWidth(Math.max(0.5, it.size * 0.06)), setLineCap(LineCapStyle.Butt));
+          const t = Math.max(0.5, it.size * 0.06) / 2;
+          if (it.underline) ops.push(moveTo(0, -it.size * 0.12 - t), lineTo(w, -it.size * 0.12 - t), stroke());
+          if (it.strike) ops.push(moveTo(0, it.size * 0.3 - t), lineTo(w, it.size * 0.3 - t), stroke());
+        }
+        ops.push(popGraphicsState());
       });
     } else {
       const png = await textPng(it);
-      const img = await shared.image(`text:${it.text}:${it.size}:${it.w}:${it.color}:${it.font}`, png.bytes);
+      const img = await shared.image(`text:${it.text}:${it.size}:${it.w}:${it.color}:${it.font}:${textFont(it)}:${!!it.underline}:${!!it.strike}`, png.bytes);
       ops.push(pushGraphicsState(), concatTransformationMatrix(...inv),
         concatTransformationMatrix(png.w, 0, 0, -png.h, it.x, it.y + png.h), drawObject(res.xo(img.ref)), popGraphicsState());
     }

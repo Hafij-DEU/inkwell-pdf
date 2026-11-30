@@ -99,7 +99,7 @@ export async function parseXopp(bytes) {
             x: +el.getAttribute("x") || 0,
             y: +el.getAttribute("y") || 0,
             size: +el.getAttribute("size") || 12,
-            font: el.getAttribute("font") || "Sans",
+            ...xoppFont(el.getAttribute("font") || "Sans"),
             color: parseColor(el.getAttribute("color")),
           });
         }
@@ -136,13 +136,25 @@ export function buildXoppXml(pdfName, pages) {
         const b64 = String(it.src).replace(/^data:[^,]*,/, "");
         o.push(`<image left="${fmt(it.x)}" top="${fmt(it.y)}" right="${fmt(it.x + it.w)}" bottom="${fmt(it.y + it.h)}">${b64}</image>`);
       } else if (it.type === "text") {
-        o.push(`<text font="${esc(it.font || "Sans")}" size="${fmt(it.size)}" x="${fmt(it.x)}" y="${fmt(it.y)}" color="${hexColor(it.color)}">${esc(textLines(it).join("\n"))}</text>`);
+        o.push(`<text font="${esc((it.font || "Sans") + (it.bold ? " Bold" : "") + (it.italic ? " Italic" : ""))}" size="${fmt(it.size)}" x="${fmt(it.x)}" y="${fmt(it.y)}" color="${hexColor(it.color)}">${esc(textLines(it).join("\n"))}</text>`);
       }
     }
     o.push("</layer>", "</page>");
   }
   o.push("</xournal>");
   return o.join("\n");
+}
+
+/** Xournal++ keeps the style in the font name (Pango style): "Sans Bold Italic". */
+function xoppFont(name) {
+  const out = { font: name };
+  for (;;) {
+    const m = /^(.+?)\s+(Bold|Italic|Oblique)$/i.exec(out.font);
+    if (!m) break;
+    out.font = m[1];
+    if (/bold/i.test(m[2])) out.bold = true; else out.italic = true;
+  }
+  return out;
 }
 
 export async function buildXopp(pdfName, pages) {

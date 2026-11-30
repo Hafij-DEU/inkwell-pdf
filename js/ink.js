@@ -16,7 +16,20 @@ export function fontStack(name) {
 }
 
 export function textFont(it, scale = 1) {
-  return `${it.size * scale}px ${fontStack(it.font)}`;
+  return `${it.italic ? "italic " : ""}${it.bold ? "bold " : ""}${it.size * scale}px ${fontStack(it.font)}`;
+}
+
+/** Underline / strikethrough of a text box's lines (ctx in the box's units times k, baseline offset off). */
+export function drawTextDeco(ctx, it, lines, x, y, k = 1) {
+  if (!it.underline && !it.strike) return;
+  const lh = it.size * 1.25 * k, off = textBaselineOffset(it) * k, t = Math.max(0.5, it.size * 0.06) * k;
+  lines.forEach((l, i) => {
+    const w = ctx.measureText(l.replace(/\s+$/, "")).width;
+    if (!w) return;
+    const base = y + i * lh + off;
+    if (it.underline) ctx.fillRect(x, base + it.size * 0.12 * k, w, t);
+    if (it.strike) ctx.fillRect(x, base - it.size * 0.3 * k, w, t);
+  });
 }
 
 /** Draw one item. ctx is already scaled so 1 unit = 1 PDF point. */
@@ -184,7 +197,9 @@ export function drawText(ctx, it) {
   ctx.font = textFont(it);
   ctx.textBaseline = "alphabetic";
   const lh = it.size * 1.25, off = textBaselineOffset(it);
-  textLines(it).forEach((line, i) => ctx.fillText(line, it.x, it.y + i * lh + off));
+  const lines = textLines(it);
+  lines.forEach((line, i) => ctx.fillText(line, it.x, it.y + i * lh + off));
+  drawTextDeco(ctx, it, lines, it.x, it.y);
   ctx.restore();
 }
 

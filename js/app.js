@@ -2,7 +2,7 @@
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import * as P from "./platform.js";
 import { parseXopp, buildXopp, buildXoppXml } from "./xopp.js";
-import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, fontStack, DEFAULT_FONT, translateItem, geometry, onImageLoad, NOTE_SIZE } from "./ink.js";
+import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, fontStack, textFont, DEFAULT_FONT, translateItem, geometry, onImageLoad, NOTE_SIZE } from "./ink.js";
 import { sanitizeHtml, htmlToText, textToHtml, noteHtml } from "./richtext.js";
 import { renderMarkdown } from "./md.js";
 import * as AI from "./ai.js";
@@ -43,6 +43,7 @@ const S = {
   widthIdx: { pen: 1, highlighter: 1, eraser: 1 },
   textSize: 14,       // font size for new text (pt), setting "text.size"
   textFont: "Sans",   // font for new text, setting "text.font" ("Sans" = default)
+  textStyle: {},      // bold/italic/underline/strike for new text, setting "text.style"
   textScale: false,   // resizing a text box scales the font (true) or re-wraps the text (false), setting "text.scale"
   editing: null,      // { page, item, ta, layout, commit } while a text box is being typed in
   undo: [], redo: [],
@@ -1291,6 +1292,48 @@ function hideNotePeek(now = false) {
   if (now) go(); else peekTimer = setTimeout(go, 250);
 }
 
+// Formatting bar of the comment editor: bold, italic, underline, strikethrough, text colour.
+const NOTE_COLORS = ["#202020", "#d32f2f", "#1565c0", "#2e7d32", "#ef6c00", "#7b1fa2"];
+const NOTE_FMT = '<div class="note-fmt" role="toolbar" aria-label="Formatting">' +
+  '<button type="button" data-f="bold" title="Bold (Ctrl+B)"><b>B</b></button>' +
+  '<button type="button" data-f="italic" title="Italic (Ctrl+I)"><i>I</i></button>' +
+  '<button type="button" data-f="underline" title="Underline (Ctrl+U)"><u>U</u></button>' +
+  '<button type="button" data-f="strikeThrough" title="Strikethrough"><s>S</s></button>' +
+  '<span class="note-fmt-sep"></span>' +
+  NOTE_COLORS.map((c) => `<button type="button" class="note-fc" data-fc="${c}" style="--c:${c}" title="Text colour"></button>`).join("") +
+  '<label class="note-fc note-fc-custom" title="Other colour"><input type="color" value="#d32f2f"></label></div>';
+function initNoteFormat(box, ed) {
+  const bar = box.querySelector(".note-fmt");
+  let saved = null;
+  const inEd = (r) => r && ed.contains(r.commonAncestorContainer);
+  const keep = () => { const s = getSelection(); if (s.rangeCount && inEd(s.getRangeAt(0))) saved = s.getRangeAt(0).cloneRange(); };
+  const restore = () => {
+    ed.focus();
+    if (saved) { const s = getSelection(); s.removeAllRanges(); s.addRange(saved); }
+  };
+  const sync = () => bar.querySelectorAll("[data-f]").forEach((b) => b.classList.toggle("on", document.queryCommandState(b.dataset.f)));
+  const color = (c) => {
+    restore();
+    document.execCommand("styleWithCSS", false, true);
+    document.execCommand("foreColor", false, c);
+    document.execCommand("styleWithCSS", false, false);
+    keep();
+  };
+  // Buttons never take the focus, so the selected words stay selected.
+  bar.addEventListener("mousedown", (e) => { if (!e.target.closest("input, label")) e.preventDefault(); });
+  bar.addEventListener("click", (e) => {
+    const f = e.target.closest("[data-f]")?.dataset.f;
+    const c = e.target.closest("[data-fc]")?.dataset.fc;
+    if (f) { restore(); document.execCommand("styleWithCSS", false, false); document.execCommand(f); keep(); sync(); }
+    else if (c) color(c);
+  });
+  const pick = bar.querySelector("input[type=color]");
+  pick.addEventListener("pointerdown", keep);
+  pick.addEventListener("input", () => color(pick.value));
+  pick.addEventListener("change", () => color(pick.value));
+  for (const ev of ["keyup", "mouseup", "input", "focus"]) ed.addEventListener(ev, () => { keep(); sync(); });
+}
+
 /** Open the comment box for a note; isNew: the note was just placed (dropped again if left empty). */
 function openNote(i, item, isNew = false) {
   S.editing?.commit();
@@ -1302,7 +1345,7 @@ function openNote(i, item, isNew = false) {
   if (isNew) { list.push(item); drawInk(i); }
   const box = document.createElement("div");
   box.className = "note-pop";
-  box.innerHTML = '<div class="note-head"><span>Comment</span><button type="button" data-n="del" title="Delete this comment">Delete</button><button type="button" data-n="ok" title="Close (Esc)">Done</button></div><div class="note-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Comment" data-ph="Write or paste a comment…"></div>';
+  box.innerHTML = '<div class="note-head"><span>Comment</span><button type="button" data-n="del" title="Delete this comment">Delete</button><button type="button" data-n="ok" title="Close (Esc)">Done</button></div>' + NOTE_FMT + '<div class="note-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Comment" data-ph="Write or paste a comment…"></div>';
   const ed = box.querySelector(".note-body");
   const before = { text: item.text || "", html: item.html };
   ed.innerHTML = sanitizeHtml(noteHtml(item));
@@ -1317,6 +1360,7 @@ function openNote(i, item, isNew = false) {
     if (clean) document.execCommand("insertHTML", false, clean);
   });
   ed.addEventListener("input", () => place());
+  initNoteFormat(box, ed);
   // Links in a comment open in a new tab with Ctrl/Cmd+click (a plain click edits).
   ed.addEventListener("click", (e) => {
     const a = e.target.closest("a[href]");
@@ -1454,7 +1498,14 @@ function capture(el, e) {
 }
 
 function attachInk(canvas, i) {
-  let stroke = null, erasing = null, raf = 0, base = null, panning = null, moving = null, boxing = null;
+  let stroke = null, erasing = null, raf = 0, base = null, panning = null, moving = null, boxing = null, hlText = null;
+  // Highlighter started on text: it marks whole characters, like a text selection (as in Edge).
+  const hlTextMove = () => {
+    raf = 0;
+    if (!hlText) return;
+    const c = snapCaret(hlText.x, hlText.y);
+    if (c) try { getSelection().setBaseAndExtent(hlText.a.node, hlText.a.offset, c.node, c.offset); } catch {}
+  };
 
   const frame = () => {
     raf = 0;
@@ -1530,6 +1581,19 @@ function attachInk(canvas, i) {
     }
     capture(canvas, e);
     e.preventDefault();
+    if (tool === "highlighter" && e.pointerType !== "touch" && !e.ctrlKey) {
+      snapReset();
+      const a = snapOnText(e.clientX, e.clientY) && snapCaret(e.clientX, e.clientY);
+      if (a) {
+        hlText = { a, x: e.clientX, y: e.clientY };
+        const [r, g, b] = hlColor(S.color.highlighter).map((v) => Math.round(v * 255));
+        document.body.style.setProperty("--hl-drag", `rgba(${r}, ${g}, ${b}, .5)`);
+        document.body.classList.add("hl-drag");
+        snapDragging = true;
+        getSelection().collapse(a.node, a.offset);
+        return;
+      }
+    }
     if (tool === "pen" || tool === "highlighter") {
       const w = WIDTHS[tool][S.widthIdx[tool]];
       const c = hexToRgb(S.color[tool]);
@@ -1588,9 +1652,18 @@ function attachInk(canvas, i) {
       b.height = Math.max(Math.abs(boxing.y - boxing.y0), S.textSize * 1.25) * S.scale + "px";
       return;
     }
-    if (stroke) {
-      const co = e.getCoalescedEvents?.();
-      for (const ev of co?.length ? co : [e]) addPoint(ev);
+    if (hlText) {
+      hlText.x = e.clientX; hlText.y = e.clientY;
+      if (!raf) raf = requestAnimationFrame(hlTextMove);
+    } else if (stroke) {
+      if (e.ctrlKey && isHl(stroke)) {
+        // Ctrl held: a straight line from where the stroke started.
+        const [x, y] = pdfPoint(canvas, e);
+        stroke.pts = [stroke.pts[0], stroke.pts[1], x, y];
+      } else {
+        const co = e.getCoalescedEvents?.();
+        for (const ev of co?.length ? co : [e]) addPoint(ev);
+      }
       if (!raf) raf = requestAnimationFrame(frame);
     } else if (erasing) {
       eraseAt(i, e, erasing);
@@ -1599,6 +1672,16 @@ function attachInk(canvas, i) {
 
   const end = () => {
     panning = null;
+    if (hlText) {
+      cancelAnimationFrame(raf); raf = 0;
+      hlTextMove();
+      hlText = null;
+      const sel = getSelection();
+      if (sel.rangeCount && !sel.isCollapsed) highlightRange(sel.getRangeAt(0));
+      sel.removeAllRanges();
+      document.body.classList.remove("hl-drag");
+      snapDragging = false;
+    }
     if (boxing) {
       const b = boxing;
       boxing = null;
@@ -1607,10 +1690,10 @@ function attachInk(canvas, i) {
       const color = [...hexToRgb(S.color.text), 1];
       let size = S.textSize;
       if (!b.el) {
-        editText(i, { type: "text", text: "", x: b.x0, y: b.y0 - size * 0.6, size, font: S.textFont, color }, true);
+        editText(i, { type: "text", text: "", x: b.x0, y: b.y0 - size * 0.6, size, font: S.textFont, color, ...newTextStyle() }, true);
       } else {
         if (S.textScale && dy * S.scale >= 12) size = clampSize(dy / 1.25);
-        editText(i, { type: "text", text: "", x: Math.min(b.x, b.x0), y: Math.min(b.y, b.y0), size, font: S.textFont, color, w: Math.max(dx, size * 1.2) }, true);
+        editText(i, { type: "text", text: "", x: Math.min(b.x, b.x0), y: Math.min(b.y, b.y0), size, font: S.textFont, color, w: Math.max(dx, size * 1.2), ...newTextStyle() }, true);
       }
     }
     if (moving) {
@@ -1647,6 +1730,7 @@ function attachInk(canvas, i) {
   canvas._abortTouch = () => {
     if (stroke) { cancelAnimationFrame(raf); raf = 0; stroke = null; base = null; drawInk(i); }
     if (boxing) { boxing.el?.remove(); boxing = null; }
+    if (hlText) { hlText = null; getSelection().removeAllRanges(); document.body.classList.remove("hl-drag"); snapDragging = false; }
     end();
   };
 }
@@ -1679,7 +1763,8 @@ function editText(i, item, isNew = false) {
   const grip = document.createElement("div");
   grip.className = "text-grip";
   grip.title = S.textScale ? "Drag to resize the box and its text (Shift: re-wrap instead)" : "Drag to resize the box; the text wraps (Shift: scale the text instead)";
-  const snap = () => ({ text: item.text, size: item.size, font: item.font, w: item.w, color: item.color.slice(), x: item.x, y: item.y });
+  const snap = () => ({ text: item.text, size: item.size, font: item.font, w: item.w, color: item.color.slice(), x: item.x, y: item.y,
+    bold: !!item.bold, italic: !!item.italic, underline: !!item.underline, strike: !!item.strike });
   const before = snap();
   item._editing = true;
   drawInk(i);
@@ -1687,7 +1772,8 @@ function editText(i, item, isNew = false) {
     const k = S.scale;
     ta.style.left = item.x * k + "px";
     ta.style.top = item.y * k + "px";
-    ta.style.font = `${item.size * k}px ${fontStack(item.font)}`;
+    ta.style.font = textFont(item, k);
+    ta.style.textDecoration = [item.underline && "underline", item.strike && "line-through"].filter(Boolean).join(" ") || "none";
     ta.style.color = rgba(item.color);
     const wrap = item.w > 0;
     ta.style.whiteSpace = wrap ? "pre-wrap" : "pre";
@@ -1738,6 +1824,8 @@ function editText(i, item, isNew = false) {
   ta.addEventListener("keydown", (ev) => {
     ev.stopPropagation();
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") { ev.preventDefault(); commit(); saveToFile(true); return; }
+    const st = (ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && { b: "bold", i: "italic", u: "underline" }[ev.key.toLowerCase()];
+    if (st) { ev.preventDefault(); toggleTextStyle(st); return; }
     if (ev.key === "Escape" || (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey))) { ev.preventDefault(); commit(); }
   });
   let rs = null;
@@ -1813,6 +1901,17 @@ function setTextFont(name) {
 }
 let syncFontButton = () => {};
 
+/** Bold / italic / underline / strikethrough: the whole text box (Xournal++ text has one style per box). */
+const TEXT_STYLES = ["bold", "italic", "underline", "strike"];
+const newTextStyle = () => Object.fromEntries(TEXT_STYLES.filter((k) => S.textStyle[k]).map((k) => [k, true]));
+function toggleTextStyle(k) {
+  const a = activeText();
+  const on = !(a ? a.item[k] : S.textStyle[k]);
+  if (a) { changeText({ [k]: on }); drawInk(a.page); }
+  if (!a || S.tool === "text") { S.textStyle = { ...S.textStyle, [k]: on }; P.setSetting("text.style", S.textStyle); }
+  syncTextUi();
+}
+
 function setTextScale(on) {
   S.textScale = on;
   P.setSetting("text.scale", on);
@@ -1829,6 +1928,7 @@ function syncTextUi() {
   if (document.activeElement !== $("#text-size")) $("#text-size").value = +(+size).toFixed(1);
   $$(".tsize").forEach((b) => b.classList.toggle("active", Math.abs(+b.dataset.size - size) < 0.05));
   syncFontButton(a ? a.item.font : S.textFont);
+  $$(".tstyle").forEach((b) => b.classList.toggle("active", !!(a ? a.item[b.dataset.st] : S.textStyle[b.dataset.st])));
   $("#text-scale").classList.toggle("active", S.textScale);
   $("#text-scale").setAttribute("aria-pressed", S.textScale);
   const hasColor = S.tool in S.color || !!a || !!activeNote();
@@ -2657,6 +2757,78 @@ function stepFind(d, absolute = null) {
 // Same fix as pdf.js's own viewer: while selecting, put the text layer's invisible endOfContent block
 // right after the selection's moving end. Without it Chrome/Brave jump to unrelated text whenever the
 // pointer crosses a gap between text pieces, so the selection grabs extra lines and blocks.
+// ---------------------------------------------------------------- mouse buttons
+// Pressing the scroll wheel over the PDF, and the back/forward buttons on the side of a mouse,
+// switch tools (or undo/redo), as set in Settings. Browsers would go back a page on the side
+// buttons: that is stopped here.
+const MB_TOOLS = [["select", "Select text"], ["pen", "Pen"], ["highlighter", "Highlighter"], ["eraser", "Eraser"],
+  ["text", "Text"], ["note", "Comment"], ["move", "Select and move"]];
+const MB = { mid: "next", back: "next", fwd: "prev", tools: ["select", "pen", "highlighter", "note"] };
+async function initMouseButtons() {
+  Object.assign(MB, await P.getSetting("mouse.side", {}));
+  MB.tools = MB.tools.filter((t) => MB_TOOLS.some(([k]) => k === t));
+  const save = () => P.setSetting("mouse.side", { mid: MB.mid, back: MB.back, fwd: MB.fwd, tools: MB.tools });
+  const box = $("#set-mb-tools");
+  box.replaceChildren(...MB_TOOLS.map(([k, name]) => {
+    const l = document.createElement("label");
+    l.className = "check";
+    const c = Object.assign(document.createElement("input"), { type: "checkbox", value: k });
+    l.append(c, " " + name);
+    return l;
+  }));
+  const fill = () => {
+    $("#set-mb-mid").value = MB.mid;
+    $("#set-mb-back").value = MB.back;
+    $("#set-mb-fwd").value = MB.fwd;
+    box.querySelectorAll("input").forEach((c) => (c.checked = MB.tools.includes(c.value)));
+  };
+  fill();
+  $("#btn-settings").addEventListener("click", fill);
+  $("#set-mb-mid").onchange = (e) => { MB.mid = e.target.value; save(); };
+  $("#set-mb-back").onchange = (e) => { MB.back = e.target.value; save(); };
+  $("#set-mb-fwd").onchange = (e) => { MB.fwd = e.target.value; save(); };
+  box.onchange = () => {
+    MB.tools = [...box.querySelectorAll("input:checked")].map((c) => c.value);
+    save();
+  };
+  const run = (what) => {
+    if (what === "undo") return undo();
+    if (what === "redo") return redo();
+    if (what !== "next" && what !== "prev") return;
+    const list = MB.tools.length ? MB.tools : MB_TOOLS.map(([k]) => k);
+    const i = list.indexOf(S.tool);
+    const t = i < 0 ? list[0] : list[(i + (what === "next" ? 1 : -1) + list.length) % list.length];
+    if (t !== S.tool) setTool(t);
+    toast(MB_TOOLS.find(([k]) => k === t)[1], 1200);
+  };
+  // The wheel press counts only over the PDF pages, and not in a text box being typed in (middle
+  // click pastes there), so it still opens links in a new tab in the sidebar and elsewhere.
+  const onPage = (e) => e.button === 1 && MB.mid !== "none" && e.target.closest?.("#pages") &&
+    !e.target.closest("a, [contenteditable], input, textarea");
+  const mine = (e) => e.button === 3 || e.button === 4 || onPage(e);
+  document.addEventListener("mousedown", (e) => {
+    if (!mine(e)) return;
+    e.preventDefault();
+    if (document.querySelector("dialog[open]")) return;
+    run(e.button === 1 ? MB.mid : e.button === 3 ? MB.back : MB.fwd);
+  }, true);
+  for (const ev of ["mouseup", "auxclick", "pointerup"]) document.addEventListener(ev, (e) => { if (mine(e)) e.preventDefault(); }, true);
+}
+
+// ---------------------------------------------------------------- how-to intro
+// Shown once, the first time Inkwell starts; the ? button and the start screen open it again.
+function initIntro() {
+  const dlg = $("#intro-dlg");
+  const open = () => { if (!dlg.open) { dlg.showModal(); webPlaced = ""; placeWeb(); } };
+  const close = () => dlg.close();
+  $("#btn-help").onclick = open;
+  $("#welcome-help").onclick = (e) => { e.preventDefault(); open(); };
+  $("#intro-close").onclick = close;
+  $("#intro-ok").onclick = close;
+  dlg.addEventListener("close", () => { P.setSetting("intro.seen", true); webPlaced = ""; placeWeb(); });
+  P.getSetting("intro.seen", false).then((seen) => { if (!seen && !document.querySelector("dialog[open]")) open(); });
+}
+
 let snapDragging = false; // initSnapSelect sets the selection itself; the guard then stays out of the way
 function initSelectionGuard() {
   const layers = () => document.querySelectorAll(".textLayer");
@@ -2705,61 +2877,81 @@ function initSelectionGuard() {
 // to past its last word then selects only part of it, from an odd start. So a mouse drag on the
 // text layer is done here: every pointer position snaps to the nearest character on that line
 // (the line's end past it, its start before it). Double/triple-click and touch stay native.
+// Shared by drag selection and the highlighter: nearest character to a point, from cached text boxes.
+const snapSpans = (layer) => [...layer.querySelectorAll("span")].filter((sp) => sp.firstChild?.nodeType === 3 && sp.textContent.length);
+/** The text layer under the point, or the nearest one (pointer between pages). */
+const snapLayerAt = (x, y) => {
+  const hit = document.elementFromPoint(x, y)?.closest?.(".page")?.querySelector(".textLayer");
+  if (hit) return hit;
+  let best = null, bd = Infinity;
+  for (const l of document.querySelectorAll(".textLayer")) {
+    const r = l.getBoundingClientRect();
+    const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+    if (d < bd) { bd = d; best = l; }
+  }
+  return best;
+};
+// Each text piece's box, measured once per drag and kept relative to its layer, so a mouse move
+// (or a scroll) costs no layout reads: reading every span's box on every move made dragging stutter.
+let snapBoxes = new Map();
+const snapReset = () => { snapBoxes = new Map(); };
+const snapBoxesOf = (layer) => {
+  let list = snapBoxes.get(layer);
+  if (list && list.every((b) => b.node.isConnected)) return list;
+  const L = layer.getBoundingClientRect();
+  list = [];
+  for (const sp of snapSpans(layer)) {
+    for (const r of sp.getClientRects()) list.push({ node: sp.firstChild, l: r.left - L.left, t: r.top - L.top, r: r.right - L.left, b: r.bottom - L.top });
+  }
+  snapBoxes.set(layer, list);
+  return list;
+};
+/** {node, offset} of the character nearest to the point. */
+const snapCaret = (x, y) => {
+  const layer = snapLayerAt(x, y);
+  if (!layer) return null;
+  const L = layer.getBoundingClientRect(), lx = x - L.left, ly = y - L.top;
+  let best = null, score = Infinity;
+  for (const b of snapBoxesOf(layer)) {
+    const dy = ly < b.t ? b.t - ly : ly > b.b ? ly - b.b : 0;
+    const dx = lx < b.l ? b.l - lx : lx > b.r ? lx - b.r : 0;
+    const sc = dy * 1000 + dx; // same line first, then the nearest along it
+    if (sc < score) { score = sc; best = b; }
+  }
+  if (!best) return null;
+  const node = best.node, len = node.length;
+  if (lx <= best.l) return { node, offset: 0 };
+  if (lx >= best.r) return { node, offset: len };
+  const cy = L.top + Math.min(best.b - 1, Math.max(best.t + 1, ly));
+  const cp = document.caretPositionFromPoint?.(x, cy);
+  if (cp && cp.offsetNode === node) return { node, offset: Math.min(cp.offset, len) };
+  // Covered by the drawing layer (highlighter) or no caret API: find the character by its box.
+  return { node, offset: offsetAt(node, x) };
+};
+/** Offset in a text node of the character boundary nearest to x (binary search over character boxes). */
+function offsetAt(node, x) {
+  const r = document.createRange();
+  let lo = 0, hi = node.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    r.setStart(node, m); r.setEnd(node, m + 1);
+    const b = r.getBoundingClientRect();
+    if (x < b.left + b.width / 2) hi = m; else lo = m + 1;
+  }
+  return lo;
+}
+/** Whether the point is on a piece of text (within a few pixels). */
+function snapOnText(x, y, pad = 3) {
+  const layer = snapLayerAt(x, y);
+  if (!layer) return false;
+  const L = layer.getBoundingClientRect(), lx = x - L.left, ly = y - L.top;
+  return snapBoxesOf(layer).some((b) => lx >= b.l - pad && lx <= b.r + pad && ly >= b.t - pad && ly <= b.b + pad);
+}
+
 function initSnapSelect() {
-  const textSpans = (layer) => [...layer.querySelectorAll("span")].filter((sp) => sp.firstChild?.nodeType === 3 && sp.textContent.length);
-  /** The text layer under the point, or the nearest one (pointer between pages). */
-  const layerAt = (x, y) => {
-    const hit = document.elementFromPoint(x, y)?.closest?.(".page")?.querySelector(".textLayer");
-    if (hit) return hit;
-    let best = null, bd = Infinity;
-    for (const l of document.querySelectorAll(".textLayer")) {
-      const r = l.getBoundingClientRect();
-      const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
-      if (d < bd) { bd = d; best = l; }
-    }
-    return best;
-  };
-  // Each text piece's box, measured once per drag and kept relative to its layer, so a mouse move
-  // (or a scroll) costs no layout reads: reading every span's box on every move made dragging stutter.
-  let boxes = new Map();
-  const boxesOf = (layer) => {
-    let list = boxes.get(layer);
-    if (list && list.every((b) => b.node.isConnected)) return list;
-    const L = layer.getBoundingClientRect();
-    list = [];
-    for (const sp of textSpans(layer)) {
-      for (const r of sp.getClientRects()) list.push({ node: sp.firstChild, l: r.left - L.left, t: r.top - L.top, r: r.right - L.left, b: r.bottom - L.top });
-    }
-    boxes.set(layer, list);
-    return list;
-  };
-  /** {node, offset} of the character nearest to the point. */
-  const caretAt = (x, y) => {
-    const layer = layerAt(x, y);
-    if (!layer) return null;
-    const L = layer.getBoundingClientRect(), lx = x - L.left, ly = y - L.top;
-    let best = null, score = Infinity;
-    for (const b of boxesOf(layer)) {
-      const dy = ly < b.t ? b.t - ly : ly > b.b ? ly - b.b : 0;
-      const dx = lx < b.l ? b.l - lx : lx > b.r ? lx - b.r : 0;
-      const sc = dy * 1000 + dx; // same line first, then the nearest along it
-      if (sc < score) { score = sc; best = b; }
-    }
-    if (!best) return null;
-    const node = best.node, len = node.length;
-    if (lx <= best.l) return { node, offset: 0 };
-    if (lx >= best.r) return { node, offset: len };
-    const cy = L.top + Math.min(best.b - 1, Math.max(best.t + 1, ly));
-    const cp = document.caretPositionFromPoint?.(x, cy);
-    if (cp && cp.offsetNode === node) return { node, offset: Math.min(cp.offset, len) };
-    const cr = document.caretRangeFromPoint?.(x, cy);
-    if (cr && cr.startContainer === node) return { node, offset: Math.min(cr.startOffset, len) };
-    // Proportional guess inside the piece of text.
-    return { node, offset: Math.round(len * (lx - best.l) / Math.max(1, best.r - best.l)) };
-  };
   let drag = null, lastX = 0, lastY = 0, scrollT = 0, moved = false, focusAt = null;
   const extendTo = (x, y) => {
-    const c = caretAt(x, y);
+    const c = snapCaret(x, y);
     if (!c || !drag) return;
     if (focusAt && focusAt.node === c.node && focusAt.offset === c.offset) return; // same character: nothing to repaint
     focusAt = c;
@@ -2778,10 +2970,10 @@ function initSnapSelect() {
   };
   viewer.addEventListener("mousedown", (e) => {
     if (S.tool !== "select" || e.button !== 0 || e.detail > 1 || !e.target.closest?.(".textLayer")) return;
-    boxes = new Map(); // zoom or re-render since the last drag: measure again
+    snapReset(); // zoom or re-render since the last drag: measure again
     focusAt = null;
     const sel = getSelection();
-    const c = caretAt(e.clientX, e.clientY);
+    const c = snapCaret(e.clientX, e.clientY);
     if (!c) return;
     e.preventDefault();
     document.activeElement?.blur?.();
@@ -2837,9 +3029,13 @@ function showSelbar() {
   custom.classList.toggle("active", !preset);
   if (!preset) { custom.style.setProperty("--c", S.color.highlighter); $("#hl-custom").value = S.color.highlighter; }
   $("#sel-unhl").hidden = !highlightsInSelection().length;
+  // Inside the PDF area: the AI sidebar (a separate web view on the desktop) would cover its right part.
+  // A narrow PDF area wraps the bar onto two rows.
+  const V = viewer.getBoundingClientRect();
+  bar.style.maxWidth = Math.max(240, Math.min(innerWidth, V.right) - Math.max(0, V.left) - 16) + "px";
   bar.hidden = false;
   const bw = bar.offsetWidth;
-  bar.style.left = Math.max(8, Math.min(innerWidth - bw - 8, last.right - bw / 2)) + "px";
+  bar.style.left = Math.max(Math.max(8, V.left + 8), Math.min(Math.min(innerWidth, V.right) - bw - 8, last.right - bw / 2)) + "px";
   if (D?.android) {
     // Touch: Android's selection handles hang below the text, so the bar goes above it.
     const first = rects[0] || last, top = $("#toolbar").getBoundingClientRect().bottom + 4;
@@ -2847,7 +3043,7 @@ function showSelbar() {
     bar.style.top = (above >= top ? above : Math.min(innerHeight - bar.offsetHeight - 8, last.bottom + 34)) + "px";
     return;
   }
-  bar.style.top = Math.min(innerHeight - 44, last.bottom + 8) + "px";
+  bar.style.top = Math.min(innerHeight - bar.offsetHeight - 8, last.bottom + 8) + "px";
 }
 function hideSelbar() { $("#selbar").hidden = true; }
 
@@ -2932,9 +3128,16 @@ async function copySelection() {
 
 function highlightSelection() {
   if (!selInfo) return;
+  const op = highlightRange(selInfo.range);
+  if (op) toastAction("Highlighted.", "Undo", () => undoOp(op), 6000);
+  getSelection().removeAllRanges();
+  hideSelbar();
+}
+/** Highlighter strokes over each line of a text range (one undo step); the op, or null. */
+function highlightRange(range) {
   const ops = [];
   const color = hlColor(S.color.highlighter);
-  for (const r of selInfo.range.getClientRects()) {
+  for (const r of range.getClientRects()) {
     if (r.width < 1 || r.height < 1) continue;
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     const st = S.pages.find((p) => { const b = p.el.getBoundingClientRect(); return cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom; });
@@ -2946,13 +3149,12 @@ function highlightSelection() {
     itemsOf(i).push(item);
     ops.push({ t: "add", page: i, item });
   }
-  if (ops.length) {
-    const op = { t: "multi", ops };
-    pushOp(op);
-    toastAction("Highlighted.", "Undo", () => undoOp(op), 6000);
-  }
-  getSelection().removeAllRanges();
-  hideSelbar();
+  if (!ops.length) return null;
+  const op = { t: "multi", ops };
+  pushOp(op);
+  const pages = new Set(ops.map((o) => o.page));
+  pages.forEach((i) => drawInk(i));
+  return op;
 }
 
 // ---------------------------------------------------------------- AI sidebar
@@ -3108,7 +3310,7 @@ function placeWeb() {
   // Menus of the page would sit under the web view: hide it while one overlaps.
   const covered = [...document.querySelectorAll(".menu:not([hidden])")].some(hit);
   const visible = !!f.dataset.site && !document.body.classList.contains("no-ai") && !$("#ai-web").hidden &&
-    r.width > 20 && r.height > 20 && !covered && !$("#settings-dlg").open;
+    r.width > 20 && r.height > 20 && !covered && !document.querySelector("dialog[open]");
   const key = [r.x, r.y, r.width, r.height].map(Math.round).join() + visible;
   if (key === webPlaced) return;
   webPlaced = key;
@@ -3721,6 +3923,7 @@ function wire() {
   // Text options: S / M / L, exact size, resize mode. Buttons don't take focus, so a box being typed in stays open.
   $$("#text-opts button, #colors").forEach((b) => b.addEventListener("mousedown", (e) => e.preventDefault()));
   $$(".tsize").forEach((b) => (b.onclick = () => setTextSize(+b.dataset.size)));
+  $$(".tstyle").forEach((b) => { b.onmousedown = (e) => e.preventDefault(); b.onclick = () => toggleTextStyle(b.dataset.st); });
   $("#text-size").addEventListener("change", (e) => setTextSize(e.target.value));
   syncFontButton = initFontPicker({
     current: () => activeText()?.item.font || S.textFont,
@@ -3784,6 +3987,8 @@ function wire() {
 
   // selection
   initSelectionGuard();
+  initMouseButtons();
+  initIntro();
   initSnapSelect();
   document.addEventListener("mouseup", (e) => {
     if (S.tool !== "select" || e.target.closest("#selbar, #ai, #toolbar")) return;
@@ -4010,6 +4215,7 @@ async function init() {
   const oldText = S.widthIdx.text;
   delete S.widthIdx.text;
   S.textFont = String((await P.getSetting("text.font", DEFAULT_FONT)) || DEFAULT_FONT);
+  S.textStyle = (await P.getSetting("text.style", {})) || {};
   S.textSize = clampSize(+(await P.getSetting("text.size", WIDTHS.text[oldText ?? 1] ?? 14)) || 14);
   S.textScale = !!(await P.getSetting("text.scale", false));
   const zoom = await P.getSetting("zoom", "fit");
