@@ -112,6 +112,7 @@ body.no-thumbs #thumbs { display: none; }
 body.tool-select .page > canvas.ink { pointer-events: none; }
 body:not(.tool-select) .textLayer { pointer-events: none; }
 body.tool-pen .page > canvas.ink, body.tool-highlighter .page > canvas.ink { cursor: crosshair; }
+body.tool-highlighter .page > canvas.ink.over-text { cursor: text; }
 body.tool-eraser .page > canvas.ink { cursor: cell; }
 body.tool-text .page > canvas.ink { cursor: text; }
 body.tool-move .page > canvas.ink { cursor: default; }

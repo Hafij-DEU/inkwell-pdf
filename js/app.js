@@ -1615,6 +1615,10 @@ function attachInk(canvas, i) {
   });
 
   canvas.addEventListener("pointermove", (e) => {
+    // Highlighter hover: over text it selects text (Edge-style), so show the text cursor there.
+    if (S.tool === "highlighter" && !e.buttons && e.pointerType === "mouse") {
+      canvas.classList.toggle("over-text", snapOnText(e.clientX, e.clientY, 4));
+    }
     if (panning) {
       viewer.scrollLeft = panning.sl - (e.clientX - panning.x);
       viewer.scrollTop = panning.st - (e.clientY - panning.y);
