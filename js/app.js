@@ -447,10 +447,10 @@ function renderTabs() {
   bar.hidden = tabs.length < 2;
   bar.replaceChildren(...tabs.map((t, i) => {
     const tab = document.createElement("div");
-    tab.className = "tab" + (i === tabIdx ? " active" : "");
+    tab.className = "tab" + (i === tabIdx ? " active" : "") + (t.asleep ? " asleep" : "");
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-selected", String(i === tabIdx));
-    tab.title = urlPath(t.url);
+    tab.title = urlPath(t.url) + (t.asleep ? "\nChat asleep to save memory: it reopens when you open this tab" : "");
     const name = document.createElement("button");
     name.className = "tab-name";
     name.textContent = t.name;
@@ -544,6 +544,7 @@ function initOpenMenu() {
   $("#open-mode-wrap").hidden = !DESK;
   $("#set-open-row").hidden = !DESK;
   $("#set-open-mode").onchange = (e) => setOpenMode(e.target.value);
+  $("#set-web-sleep").onchange = (e) => setWebSleep(e.target.value);
   document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest?.("#open-menu, #btn-open-more")) menu.hidden = true; });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.hidden = true; });
 }
@@ -2729,13 +2730,22 @@ let aiPane = "web";                        // last pane other than settings; Web
 function showAiPane(name) {
   if (name === "home") name = aiPane;
   if ((name === "chat" && !UI.chat) || (name === "search" && !UI.search)) name = "web";
-  if (name !== "settings") aiPane = name;
-  for (const p of ["chat", "search", "web", "settings"]) $("#ai-" + p).hidden = p !== name;
+  if (name === "settings") return openSettings();
+  aiPane = name;
+  for (const p of ["chat", "search", "web"]) $("#ai-" + p).hidden = p !== name;
   $$(".ai-tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
   $("#ai-model-line").hidden = name === "web" || (!UI.chat && !UI.search);
-  if (name === "settings") { fillSettings(); renderFolders(); }
   if (name === "web" && !document.body.classList.contains("no-ai")) loadWebSite(false);
   placeWeb();
+}
+
+/** Settings: a dialog opened from the toolbar (it used to be a pane of the AI sidebar). */
+function openSettings() {
+  fillSettings();
+  renderFolders();
+  $("#settings-dlg").showModal();
+  webPlaced = "";
+  placeWeb(); // the chat view would sit on top of the dialog
 }
 
 function applyAiTabs() {
@@ -2744,7 +2754,6 @@ function applyAiTabs() {
   $(".ai-tabs").hidden = !UI.chat && !UI.search;   // only Web left: no tab row
   $("#ai-new").hidden = !UI.chat;
   $("#ai-api").hidden = !UI.chat && !UI.search;
-  if (!$("#ai-settings").hidden) return;
   showAiPane(aiPane);
 }
 
@@ -2800,6 +2809,10 @@ let curWeb = "web", webIds = 1, webSwitching = false, webPlaced = "";
 /** Show this tab's web view (desktop app). Its chat opens later, in restoreWebChat, if it isn't alive. */
 async function useWeb(id) {
   if (!DESK || !id) return;
+  const was = tabs.find((x) => x.webId === curWeb);
+  if (was && curWeb !== id) was.leftAt = Date.now();
+  const now = tabs.find((x) => x.webId === id);
+  if (now) now.asleep = false;
   curWeb = id;
   await D.webUse(id).catch(() => {});
   const f = $("#web-frame");
@@ -2815,6 +2828,29 @@ async function useWeb(id) {
   webPlaced = "";
   placeWeb();
 }
+// Sleep (like Brave's memory saver): a tab's chat closes after the tab has not been
+// shown for webSleepMin minutes; it reopens at its saved address when the tab is shown.
+// The tab you are on never sleeps. 0 = off. Setting "web.sleep".
+let webSleepMin = 30;
+function setWebSleep(min) {
+  webSleepMin = [0, 10, 30, 60].includes(+min) ? +min : 30;
+  P.setSetting("web.sleep", webSleepMin);
+  if ($("#set-web-sleep")) $("#set-web-sleep").value = String(webSleepMin);
+}
+function sleepIdleChats() {
+  if (!DESK || !webSleepMin) return;
+  const limit = Date.now() - webSleepMin * 60000;
+  let changed = false;
+  for (const t of tabs) {
+    if (t.webId === curWeb || !webLive.has(t.webId) || !t.leftAt || t.leftAt > limit) continue;
+    dropWeb(t.webId);
+    t.webShown = false;
+    t.asleep = true;
+    changed = true;
+  }
+  if (changed) renderTabs();
+}
+setInterval(sleepIdleChats, 60000);
 /** Close a tab's web view. */
 function dropWeb(id) {
   if (!DESK || !id || id === curWeb || !webLive.has(id)) return;
@@ -2828,7 +2864,7 @@ function placeWeb() {
   // Menus of the page would sit under the web view: hide it while one overlaps.
   const covered = [...document.querySelectorAll(".menu:not([hidden])")].some(hit);
   const visible = !!f.dataset.site && !document.body.classList.contains("no-ai") && !$("#ai-web").hidden &&
-    r.width > 20 && r.height > 20 && !covered;
+    r.width > 20 && r.height > 20 && !covered && !$("#settings-dlg").open;
   const key = [r.x, r.y, r.width, r.height].map(Math.round).join() + visible;
   if (key === webPlaced) return;
   webPlaced = key;
@@ -3072,7 +3108,7 @@ async function saveSettings(e) {
     P.setSetting("ai.budget", AIS.budget), P.setSetting("ai.freeOnly", AIS.freeOnly),
   ]);
   $("#ai-model-name").textContent = AIS.model;
-  showAiPane("home");
+  $("#settings-dlg").close();
   toast("Settings saved");
 }
 
@@ -3565,7 +3601,9 @@ function wire() {
   // AI panel
   $("#btn-ai").onclick = () => setAiOpen(document.body.classList.contains("no-ai"), true);
   $("#ai-close").onclick = () => setAiOpen(false);
-  $("#ai-settings-btn").onclick = () => showAiPane($("#ai-settings").hidden ? "settings" : "home");
+  $("#btn-settings").onclick = openSettings;
+  $("#settings-close").onclick = () => $("#settings-dlg").close();
+  $("#settings-dlg").addEventListener("close", () => { webPlaced = ""; placeWeb(); });
   $("#ai-model-line").onclick = () => showAiPane("settings");
   $("#ai-new").onclick = () => { aiResetChat(); showAiPane("chat"); };
   $$(".ai-tab").forEach((t) => (t.onclick = () => showAiPane(t.dataset.tab)));
@@ -3758,6 +3796,7 @@ async function init() {
   aiResetChat();
   initOpenMenu();
   if (DESK) setOpenMode(await P.getSetting("open.mode", "tab"));
+  if (DESK) setWebSleep(await P.getSetting("web.sleep", 30));
   showRecent();
   const file = new URLSearchParams(location.search).get("file");
   if (file) openUrl(file);

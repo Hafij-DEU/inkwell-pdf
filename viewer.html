@@ -109,6 +109,7 @@
     <button class="tb small" id="find-prev" title="Previous (Shift+Enter)"><svg><use href="#i-up"/></svg></button>
     <button class="tb small" id="find-next" title="Next (Enter)"><svg><use href="#i-down"/></svg></button>
   </div>
+  <button class="tb" id="btn-settings" title="Settings"><svg><use href="#i-settings"/></svg></button>
   <button class="tb ai-toggle" id="btn-ai" title="AI sidebar (Ctrl+J)"><svg><use href="#i-ai"/></svg><span>AI</span></button>
 </header>
 
@@ -146,7 +147,6 @@
         <button role="tab" class="ai-tab" data-tab="search" aria-selected="false">AI search</button>
       </div>
       <button class="tb small" id="ai-new" title="New chat"><svg><use href="#i-trash"/></svg></button>
-      <button class="tb small" id="ai-settings-btn" title="Settings"><svg><use href="#i-settings"/></svg></button>
       <button class="tb small" id="ai-close" title="Close (Ctrl+J)"><svg><use href="#i-close"/></svg></button>
     </div>
     <div id="ai-model-line"><span id="ai-model-name"></span><span id="ai-ctx"></span></div>
@@ -195,69 +195,6 @@
       <p class="note web-note desktop-only">Uses your own login: sign in on the site right here, once; Inkwell remembers it. The site cannot see the PDF by itself: Send PDF attaches the file (with your ink) to the prompt; Send page / Send selection puts text into its prompt box. Nothing is sent until you press Send on the site.</p>
     </div>
 
-    <form id="ai-settings" class="ai-pane" hidden>
-      <h3>Settings</h3>
-      <label>Highlight fade <span class="hl-fade-row"><input id="set-hl-fade" type="range" min="0" max="90" step="5" value="0"><output id="hl-fade-val">0%</output></span></label>
-      <p class="note"><span id="hl-fade-demo" class="hl-fade-demo">Highlighted text</span> 0% = full colour, higher = paler. Text under a highlight always stays sharp and black. Used for new highlights; saved right away.</p>
-      <div id="set-open-row" hidden>
-      <h3>Opening PDFs</h3>
-      <label>Open another PDF in
-        <select id="set-open-mode">
-          <option value="tab">a new tab</option>
-          <option value="window">a new window</option>
-          <option value="replace">this view (close the current PDF)</option>
-        </select>
-      </label>
-      <p class="note">Each tab keeps its own Web AI chat; switching tabs does not reload it.</p>
-      </div>
-      <h3>Saving</h3>
-      <p class="note desktop-only">Save (Ctrl+S) and autosave write straight into the PDF you opened. Save as (Ctrl+Shift+S) writes a copy where you choose.</p>
-      <p class="note ext-only">Save (Ctrl+S) and autosave replace the PDF you opened. For PDFs opened from your disk the browser needs one folder you allow; everything inside it can then be saved in place. Save as (Ctrl+Shift+S) always makes a copy.</p>
-      <ul id="folder-list" class="folder-list ext-only"></ul>
-      <p class="note ext-only" id="folder-none">No folders allowed yet.</p>
-      <p class="note ok ext-only" id="native-on" hidden>Save helper installed: Save and autosave replace any PDF opened from your disk, wherever it is. No folders needed.</p>
-      <p class="note ext-only" id="native-off" hidden>Tip: install the save helper (run <b>native-host/install.sh</b> from the Inkwell folder, then restart the browser) and Save replaces PDFs anywhere on your disk, with no folders or browser flags.</p>
-      <p class="note warn ext-only" id="fsa-off" hidden>Brave has file saving turned off, so Save can't replace the PDF. Open <b>brave://flags/#file-system-access-api</b>, set it to <b>Enabled</b>, relaunch Brave, then allow your folder here.</p>
-      <div class="row ext-only"><button type="button" id="folder-add">Allow a folder…</button></div>
-      <h3>Sidebar</h3>
-      <label>Web AI
-        <select id="set-web-site" title="The AI website the Web tab opens"></select>
-      </label>
-      <label class="check"><input type="checkbox" id="set-show-chat"> Chat tab (needs an API key)</label>
-      <label class="check"><input type="checkbox" id="set-show-search"> AI search tab (needs an API key)</label>
-      <p class="note">The Web tab is the default. With Chat off (or no API key), Ask AI, Explain and Translate send the selected text to the web AI.</p>
-      <div id="ai-api">
-      <h3>AI (API key)</h3>
-      <label>OpenRouter API key
-        <input id="set-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…">
-      </label>
-      <p class="note">Get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. It is kept in this browser profile only.</p>
-      <label>Model
-        <input id="set-model" list="model-list" spellcheck="false" placeholder="google/gemini-2.5-flash">
-        <datalist id="model-list"></datalist>
-      </label>
-      <div class="row">
-        <button type="button" id="set-load-models">Load model list</button>
-        <label class="check"><input type="checkbox" id="set-free"> Free models only</label>
-      </div>
-      <p class="note" id="models-note"></p>
-      <details>
-        <summary>Advanced</summary>
-        <label>API base URL
-          <input id="set-base" spellcheck="false" placeholder="https://openrouter.ai/api/v1">
-        </label>
-        <p class="note">Any OpenAI-compatible server works, e.g. Ollama at http://localhost:11434/v1 (no key).</p>
-        <label>Max document text sent per question (characters)
-          <input id="set-budget" type="number" min="4000" step="1000">
-        </label>
-      </details>
-      <p class="note warn">Privacy: when you ask, the PDF's text (or the part that fits) is sent to the AI provider you picked.</p>
-      </div>
-      <div class="row end">
-        <button type="button" id="set-cancel">Cancel</button>
-        <button type="submit" class="primary">Save</button>
-      </div>
-    </form>
   </aside>
 </div>
 
@@ -314,5 +251,78 @@
 <div id="toast" role="status" hidden></div>
 <input type="file" id="file-input" accept=".pdf,.xopp,application/pdf" multiple hidden>
 <input type="file" id="image-input" accept="image/*" hidden>
+<dialog id="settings-dlg" aria-label="Settings">
+    <form id="ai-settings" class="ai-pane">
+      <div class="dlg-head"><h3>Settings</h3><button type="button" class="tb small" id="settings-close" title="Close (Esc)" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div>
+      <label>Highlight fade <span class="hl-fade-row"><input id="set-hl-fade" type="range" min="0" max="90" step="5" value="0"><output id="hl-fade-val">0%</output></span></label>
+      <p class="note"><span id="hl-fade-demo" class="hl-fade-demo">Highlighted text</span> 0% = full colour, higher = paler. Text under a highlight always stays sharp and black. Used for new highlights; saved right away.</p>
+      <div id="set-open-row" hidden>
+      <h3>Opening PDFs</h3>
+      <label>Open another PDF in
+        <select id="set-open-mode">
+          <option value="tab">a new tab</option>
+          <option value="window">a new window</option>
+          <option value="replace">this view (close the current PDF)</option>
+        </select>
+      </label>
+      <label>Sleep a tab's Web AI chat after
+        <select id="set-web-sleep">
+          <option value="0">never</option>
+          <option value="10">10 minutes unused</option>
+          <option value="30">30 minutes unused</option>
+          <option value="60">1 hour unused</option>
+        </select>
+      </label>
+      <p class="note">Each tab keeps its own Web AI chat; switching tabs does not reload it. A sleeping chat frees its memory (each takes several hundred MB) and reopens, same conversation, when you open its tab. The tab you are on never sleeps.</p>
+      </div>
+      <h3>Saving</h3>
+      <p class="note desktop-only">Save (Ctrl+S) and autosave write straight into the PDF you opened. Save as (Ctrl+Shift+S) writes a copy where you choose.</p>
+      <p class="note ext-only">Save (Ctrl+S) and autosave replace the PDF you opened. For PDFs opened from your disk the browser needs one folder you allow; everything inside it can then be saved in place. Save as (Ctrl+Shift+S) always makes a copy.</p>
+      <ul id="folder-list" class="folder-list ext-only"></ul>
+      <p class="note ext-only" id="folder-none">No folders allowed yet.</p>
+      <p class="note ok ext-only" id="native-on" hidden>Save helper installed: Save and autosave replace any PDF opened from your disk, wherever it is. No folders needed.</p>
+      <p class="note ext-only" id="native-off" hidden>Tip: install the save helper (run <b>native-host/install.sh</b> from the Inkwell folder, then restart the browser) and Save replaces PDFs anywhere on your disk, with no folders or browser flags.</p>
+      <p class="note warn ext-only" id="fsa-off" hidden>Brave has file saving turned off, so Save can't replace the PDF. Open <b>brave://flags/#file-system-access-api</b>, set it to <b>Enabled</b>, relaunch Brave, then allow your folder here.</p>
+      <div class="row ext-only"><button type="button" id="folder-add">Allow a folder…</button></div>
+      <h3>Sidebar</h3>
+      <label>Web AI
+        <select id="set-web-site" title="The AI website the Web tab opens"></select>
+      </label>
+      <label class="check"><input type="checkbox" id="set-show-chat"> Chat tab (needs an API key)</label>
+      <label class="check"><input type="checkbox" id="set-show-search"> AI search tab (needs an API key)</label>
+      <p class="note">The Web tab is the default. With Chat off (or no API key), Ask AI, Explain and Translate send the selected text to the web AI.</p>
+      <div id="ai-api">
+      <h3>AI (API key)</h3>
+      <label>OpenRouter API key
+        <input id="set-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…">
+      </label>
+      <p class="note">Get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. It is kept in this browser profile only.</p>
+      <label>Model
+        <input id="set-model" list="model-list" spellcheck="false" placeholder="google/gemini-2.5-flash">
+        <datalist id="model-list"></datalist>
+      </label>
+      <div class="row">
+        <button type="button" id="set-load-models">Load model list</button>
+        <label class="check"><input type="checkbox" id="set-free"> Free models only</label>
+      </div>
+      <p class="note" id="models-note"></p>
+      <details>
+        <summary>Advanced</summary>
+        <label>API base URL
+          <input id="set-base" spellcheck="false" placeholder="https://openrouter.ai/api/v1">
+        </label>
+        <p class="note">Any OpenAI-compatible server works, e.g. Ollama at http://localhost:11434/v1 (no key).</p>
+        <label>Max document text sent per question (characters)
+          <input id="set-budget" type="number" min="4000" step="1000">
+        </label>
+      </details>
+      <p class="note warn">Privacy: when you ask, the PDF's text (or the part that fits) is sent to the AI provider you picked.</p>
+      </div>
+      <div class="row end">
+        <button type="button" id="set-cancel">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+</dialog>
 </body>
 </html>
