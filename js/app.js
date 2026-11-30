@@ -3,7 +3,7 @@ import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import * as P from "./platform.js";
 import { parseXopp, buildXopp, buildXoppXml } from "./xopp.js";
 import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, fontStack, textFont, DEFAULT_FONT, translateItem, geometry, onImageLoad, NOTE_SIZE } from "./ink.js";
-import { sanitizeHtml, htmlToText, textToHtml, noteHtml } from "./richtext.js";
+import { sanitizeHtml, htmlToText, textToHtml, noteHtml, untex, untexHtml } from "./richtext.js";
 import { renderMarkdown } from "./md.js";
 import * as AI from "./ai.js";
 import { D, fileUrl, urlPath, baseName } from "./desktop.js";
@@ -1356,7 +1356,8 @@ function openNote(i, item, isNew = false) {
     if (!dt) return;
     e.preventDefault();
     const html = dt.getData("text/html");
-    const clean = html ? sanitizeHtml(html) : textToHtml(dt.getData("text/plain"));
+    // AI chats copy formulas as LaTeX ($5\text{ kcal}$): pasted as readable text instead.
+    const clean = html ? sanitizeHtml(untexHtml(html)) : textToHtml(untex(dt.getData("text/plain")));
     if (clean) document.execCommand("insertHTML", false, clean);
   });
   ed.addEventListener("input", () => place());
@@ -1783,6 +1784,12 @@ function editText(i, item, isNew = false) {
     grip.style.left = ta.offsetLeft + ta.offsetWidth - 7 + "px";
     grip.style.top = ta.offsetTop + ta.offsetHeight - 7 + "px";
   };
+  // Formulas copied from AI chats ($x^{2}$) are pasted as readable text (x²).
+  ta.addEventListener("paste", (ev) => {
+    const t = ev.clipboardData?.getData("text/plain");
+    const u = t && untex(t);
+    if (u && u !== t) { ev.preventDefault(); document.execCommand("insertText", false, u); }
+  });
   ta.addEventListener("input", (ev) => {
     item.text = ta.value;
     if (ev.inputType === "insertFromPaste" && !(item.w > 0)) {
