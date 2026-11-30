@@ -1545,7 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "inkwell-pdf"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "gtk",
  "tauri",

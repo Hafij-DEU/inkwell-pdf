@@ -379,6 +379,12 @@ async fn web_close(app: AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
+// WebKitGTK's own user agent ("... Version/60.5 Safari/605.1.15" on X11) makes Gemini
+// show the question but never answer. A normal Safari one works on Gemini and ChatGPT
+// (tested 2026-11-30). WebKitGTK is the Safari engine, so sites get what they expect.
+const SAFARI_UA: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15";
+
 const BRIDGE: &str = include_str!("web-bridge.js");
 
 fn https(url: &str) -> Result<Url, String> {
@@ -462,6 +468,7 @@ async fn web_open(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -
         let win = app.get_window("main").ok_or("no window")?;
         let app2 = app.clone();
         let builder = WebviewBuilder::new(&id, WebviewUrl::External(u))
+            .user_agent(SAFARI_UA)
             .initialization_script(BRIDGE)
             .on_navigation(move |u| {
                 if u.scheme() == "inkwell" {
