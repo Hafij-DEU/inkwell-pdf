@@ -3975,10 +3975,37 @@ function wire() {
   pn.addEventListener("focus", () => pn.select());
 
   viewer.addEventListener("scroll", onScroll, { passive: true });
+  // Ctrl+wheel zooms. A touchpad pinch also arrives as Ctrl+wheel, but as a stream of small deltas:
+  // re-rendering on each one queued work that kept zooming after the fingers lifted. Pinch deltas
+  // now only move a target scale; it is applied at most every 90 ms around the pointer, and the
+  // gesture state is dropped once events stop, so zooming ends with the fingers.
+  let wz = null;
+  const applyWz = () => {
+    const z = wz;
+    if (!z) return;
+    z.timer = 0; z.last = performance.now();
+    if (Math.abs(z.want - S.scale) < 0.005) return;
+    const r = viewer.getBoundingClientRect();
+    const fx = z.x - r.left, fy = z.y - r.top;
+    const cx = viewer.scrollLeft + fx, cy = viewer.scrollTop + fy;
+    S.fit = false;
+    const old = S.scale;
+    applyScale(Math.round(z.want * 100) / 100, false);
+    const k = S.scale / old;
+    viewer.scrollLeft = cx * k - fx;
+    viewer.scrollTop = cy * k - fy;
+  };
   viewer.addEventListener("wheel", (e) => {
     if (!(e.ctrlKey || e.metaKey) || !S.pdf) return;
     e.preventDefault();
-    zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
+    const pinch = e.deltaMode === 0 && Math.abs(e.deltaY) < 50;
+    if (!pinch) { wz = null; zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1); return; }
+    if (!wz) wz = { want: S.scale, last: 0, timer: 0 };
+    wz.want = Math.max(0.25, Math.min(5, wz.want * Math.exp(-e.deltaY / 240)));
+    wz.x = e.clientX; wz.y = e.clientY;
+    clearTimeout(wz.idle);
+    wz.idle = setTimeout(() => { if (!wz) return; if (wz.timer) { clearTimeout(wz.timer); applyWz(); } wz = null; }, 160);
+    if (!wz.timer) wz.timer = setTimeout(applyWz, Math.max(0, 90 - (performance.now() - wz.last)));
   }, { passive: false });
   watchPinch();
   // The view changes size with the window, the side panels and the tab bar; scrolling also re-checks,
