@@ -1,4 +1,4 @@
-name: Desktop app (.deb)
+name: Desktop apps (.deb, Windows .exe)
 
 on:
   release:
@@ -43,3 +43,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.collect.outputs.file }}" --clobber
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build
+        working-directory: desktop
+        shell: bash
+        run: |
+          npm install --no-audit --no-fund
+          npm run win
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inkwell-pdf-windows
+          path: desktop/release/*-setup.exe
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" desktop/release/*-setup.exe --clobber

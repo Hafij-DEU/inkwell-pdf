@@ -2,12 +2,14 @@
 
 Xournal++-style PDF annotator for Chrome, Brave and Edge with an AI sidebar (OpenRouter or any OpenAI-compatible server).
 
-## Desktop app (Linux .deb)
+## Desktop app (Linux .deb, Windows .exe)
 The same editor as its own app, no browser needed. Download `inkwell-pdf_<version>_amd64.deb` from the latest release and install it:
 
 ```bash
-sudo apt install ./inkwell-pdf_0.8.6_amd64.deb
+sudo apt install ./inkwell-pdf_0.8.7_amd64.deb
 ```
+
+Windows 10/11: download `inkwell-pdf-<version>-setup.exe` from the latest release and run it (installs for your user; App Hub for Windows can install and update it too). Read aloud downloads the Windows build of Piper.
 
 Open PDFs with **Open**, by dropping them on the window, or with "Open with Inkwell PDF" in the file manager. Save (Ctrl+S) and autosave write straight into the PDF wherever it is. The sidebar has the same Web tab (Gemini, ChatGPT, Claude… signed in right inside the app, with Send PDF / page / selection) plus Chat and AI search (API key). Source: `desktop/` (Electron: the same Chromium engine as Chrome and Brave, so pages, text selection and the AI sites behave as in the browser), built on GitHub Actions (`.github/workflows/desktop.yml`).
 

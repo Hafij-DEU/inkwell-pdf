@@ -10,7 +10,10 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn, execFile } = require("node:child_process");
 
-const BIN_URL = {
+const WIN = process.platform === "win32";
+const BIN_URL = WIN ? {
+  x64: "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip",
+} : {
   x64: "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz",
   arm64: "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz",
 };
@@ -79,8 +82,11 @@ const ID = /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,120}$/u; // pt_PT-tugão-medium
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function create({ app, net, dialog }) {
-  const root = path.join(app.getPath("home"), ".local", "share", "inkwell-pdf", "piper");
-  const bin = path.join(root, "piper", "piper");
+  // Linux: ~/.local/share/inkwell-pdf/piper; Windows: %LOCALAPPDATA%\\Inkwell PDF\\piper.
+  const root = WIN
+    ? path.join(process.env.LOCALAPPDATA || path.join(app.getPath("home"), "AppData", "Local"), "Inkwell PDF", "piper")
+    : path.join(app.getPath("home"), ".local", "share", "inkwell-pdf", "piper");
+  const bin = path.join(root, "piper", WIN ? "piper.exe" : "piper");
   const voicesDir = path.join(root, "voices");
   const catalogFile = path.join(root, "voices-v1.0.0.json");
 
@@ -91,6 +97,7 @@ function create({ app, net, dialog }) {
     const rm = (f) => { try { fs.rmSync(f, { recursive: true, force: true }); } catch {} };
     rm(path.join(root, "voices.json")); // the list from main (0.8.2 test builds)
     rm(path.join(root, "piper.tar.gz"));
+    rm(path.join(root, "piper.zip"));
     let names = [];
     try { names = fs.readdirSync(root); } catch {}
     for (const n of names) if (n.endsWith(".part")) rm(path.join(root, n));
@@ -229,9 +236,11 @@ function create({ app, net, dialog }) {
     if (fs.existsSync(bin)) return;
     const url = BIN_URL[process.arch];
     if (!url) throw new Error("Piper has no build for this processor");
-    const tgz = path.join(root, "piper.tar.gz");
+    const tgz = path.join(root, WIN ? "piper.zip" : "piper.tar.gz");
     await download(url, tgz, (got, total) => send({ label: "Piper program", got, total }));
-    await new Promise((res, rej) => execFile("tar", ["-xzf", tgz, "-C", root], (e) => (e ? rej(new Error("could not unpack Piper")) : res())));
+    // Windows 10+ ships bsdtar as tar.exe, which also unpacks zip files.
+    const tar = WIN ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
+    await new Promise((res, rej) => execFile(tar, [WIN ? "-xf" : "-xzf", tgz, "-C", root], (e) => (e ? rej(new Error("could not unpack Piper")) : res())));
     fs.unlinkSync(tgz);
     if (!fs.existsSync(bin)) throw new Error("Piper program missing after unpacking");
   }

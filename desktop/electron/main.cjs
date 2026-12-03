@@ -141,7 +141,7 @@ function editMenu(wc, p, onlyEditable) {
 const webLabelOk = (id) => typeof id === "string" && /^web[A-Za-z0-9-]{0,36}$/.test(id);
 let webSession = null;
 const chromeUA = () => app.userAgentFallback.replace(/\s(inkwell-pdf|Electron)\/\S+/g, "");
-const FIREFOX_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+const FIREFOX_UA = `Mozilla/5.0 (${process.platform === "win32" ? "Windows NT 10.0; Win64; x64" : "X11; Linux x86_64"}; rv:140.0) Gecko/20100101 Firefox/140.0`;
 const SIGN_IN_URLS = ["https://accounts.google.com/*", "https://accounts.youtube.com/*"];
 const isSignIn = (u) => /^https:\/\/accounts\.(google|youtube)\.com\//.test(u);
 function chatSession() {
@@ -245,13 +245,43 @@ handle("pick_save", async (e, name, ext, startPath) => {
 
 // Fonts: the installed families (fontconfig) and their files, embedded into saved PDFs.
 const run = (cmd, args) => new Promise((res) => execFile(cmd, args, { maxBuffer: 8 << 20 }, (err, out) => res(err ? "" : String(out))));
+// Windows has no fontconfig: the registry lists each font as "Family Style (TrueType)" -> file.
+async function winFonts() {
+  const dirs = { HKLM: path.join(process.env.WINDIR || "C:\\Windows", "Fonts"), HKCU: path.join(process.env.LOCALAPPDATA || "", "Microsoft", "Windows", "Fonts") };
+  const list = [];
+  for (const hive of ["HKLM", "HKCU"]) {
+    const out = await run("reg", ["query", `${hive}\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts`]);
+    for (const line of out.split(/\r?\n/)) {
+      const m = /^\s+(.+?)\s+REG_SZ\s+(.+?)\s*$/.exec(line);
+      if (!m) continue;
+      const name = m[1].replace(/\s*\((TrueType|OpenType)\)$/i, "");
+      const file = path.isAbsolute(m[2]) ? m[2] : path.join(dirs[hive], m[2]);
+      for (const face of name.split(" & ")) list.push({ face: face.trim(), file });
+    }
+  }
+  return list;
+}
+const STYLE = /\s+(Regular|Bold Italic|Bold Oblique|Italic|Oblique|Bold)$/i;
 handle("list_fonts", async () => {
+  if (process.platform === "win32") {
+    const fams = [...new Set((await winFonts()).map((f) => f.face.replace(STYLE, "")))];
+    return fams.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  }
   const out = await run("fc-list", ["--format", "%{family[0]}\\n", ":"]);
   const v = [...new Set(out.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith(".")))];
   return v.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
 });
 handle("font_file", async (_e, family, bold, italic) => {
   if (!family || /[\0:\n]/.test(family)) throw new Error("bad font name");
+  if (process.platform === "win32") {
+    const want = (family + (bold && italic ? " Bold Italic" : bold ? " Bold" : italic ? " Italic" : "")).toLowerCase();
+    const all = (await winFonts()).filter((f) => /\.(ttf|otf)$/i.test(f.file));
+    const hit = all.find((f) => f.face.toLowerCase() === want)
+      || all.find((f) => f.face.replace(STYLE, "").toLowerCase() === family.toLowerCase() && (!bold && !italic ? !STYLE.test(f.face) || /Regular$/i.test(f.face) : false))
+      || all.find((f) => f.face.toLowerCase() === family.toLowerCase());
+    if (!hit) throw new Error("font not installed");
+    return fs.promises.readFile(hit.file);
+  }
   const pattern = `${family.replace(/-/g, "\\-")}:weight=${bold ? 200 : 80}:slant=${italic ? 100 : 0}`;
   const [file = "", fams = "", index = "0"] = (await run("fc-match", ["--format", "%{file}\\n%{family}\\n%{index}", pattern])).split("\n");
   if (!fams.split(",").some((f) => f.trim().toLowerCase() === family.toLowerCase())) throw new Error("font not installed");

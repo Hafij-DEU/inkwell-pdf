@@ -1,7 +1,7 @@
 {
   "name": "inkwell-pdf",
   "productName": "Inkwell PDF",
-  "version": "0.8.6",
+  "version": "0.8.7",
   "description": "Write on PDFs, add comments, ask AI",
   "homepage": "https://github.com/Hafij-DEU/inkwell-pdf",
   "author": { "name": "Hafij-DEU", "email": "hafij-deu@users.noreply.github.com" },
@@ -12,7 +12,8 @@
   "scripts": {
     "web": "node build-web.mjs",
     "start": "node build-web.mjs && electron .",
-    "deb": "node build-web.mjs && electron-builder --linux deb"
+    "deb": "node build-web.mjs && electron-builder --linux deb",
+    "win": "node build-web.mjs && electron-builder --win nsis --x64"
   },
   "devDependencies": {
     "electron": "45.5.0",
@@ -39,6 +40,18 @@
       "description": "Inkwell PDF: pen, highlighter, text boxes, images and comments on PDFs, saved into the PDF itself or a Xournal++ .xopp file, with an AI sidebar.",
       "syncDesktopName": true,
       "desktop": { "entry": { "Name": "Inkwell PDF", "StartupWMClass": "inkwell-pdf" } }
+    },
+    "win": {
+      "target": ["nsis"],
+      "icon": "electron/icon.png",
+      "artifactName": "inkwell-pdf-${version}-setup.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Inkwell PDF"
     },
     "deb": {
       "packageName": "inkwell-pdf",
