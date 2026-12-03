@@ -93,7 +93,22 @@ export function buildContext(pageTexts, query, currentPage, budget = DEFAULTS.bu
   return { mode: "excerpts", text, pages: picked.size };
 }
 
-export function systemPrompt(docName, pageCount, ctx, extra = "") {
+export function systemPrompt(docName, pageCount, ctx, extra = "", webUrl = "") {
+  if (webUrl) return [
+    `You are the AI assistant inside "Inkwell PDF". The user is looking at the web page "${docName}" (${webUrl}).`,
+    ctx.mode === "full"
+      ? "The full visible text of the page follows."
+      : "Only the most relevant excerpts of the page follow (it is too long to send in full).",
+    "Rules:",
+    "- Answer from the page when the question is about it. Do not cite page numbers; quote a few words when it helps.",
+    "- If the page does not contain the answer, say so plainly, then you may answer from general knowledge and mark that part as general knowledge.",
+    "- Reply in the language the user writes in. Use short paragraphs, lists and **bold** where they help.",
+    extra,
+    "",
+    "=== WEB PAGE ===",
+    ctx.text || "(The page has no text.)",
+    "=== END WEB PAGE ===",
+  ].join("\n");
   return [
     `You are the AI assistant inside "Inkwell PDF", a PDF reader. The user has "${docName}" open (${pageCount} pages).`,
     ctx.mode === "full"

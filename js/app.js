@@ -380,6 +380,8 @@ async function showRecent() {
 // Each tab is a local PDF. Switching tabs reopens that file: ink is saved before leaving
 // (and kept in Inkwell's storage), the page you were on comes back; undo history starts fresh.
 const DESK = !!D && !D.android;
+// Extension side panel (viewer.html?panel=1): only the AI sidebar, working on the browser's current tab.
+const PANEL = !D && typeof chrome !== "undefined" && !!chrome.scripting && new URLSearchParams(location.search).has("panel");
 const tabs = []; // { url, name, webId, webShown }
 let tabIdx = -1;
 let openMode = "tab"; // "tab" | "window" | "replace"
@@ -3173,6 +3175,109 @@ function highlightRange(range) {
 const AIS = { key: "", model: AI.DEFAULTS.model, baseUrl: AI.DEFAULTS.baseUrl, budget: AI.DEFAULTS.budgetChars, freeOnly: false };
 const chat = { history: [], abort: null, quote: null };
 
+// ---- Side panel: the web page in the browser's current tab stands in for the PDF ----
+const WP = { title: "", url: "", text: "", tabId: 0 };   // last page read from a tab
+
+/** Runs inside the web page: title, URL, visible text and the selected text. */
+function grabPage() {
+  const a = document.activeElement;
+  let sel = "";
+  if (a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && typeof a.selectionStart === "number" && a.selectionEnd > a.selectionStart) sel = a.value.slice(a.selectionStart, a.selectionEnd);
+  else sel = String(getSelection() || "");
+  return { title: document.title, url: location.href, text: document.body ? document.body.innerText : "", sel };
+}
+
+/** The tab the panel works on: the active tab of its browser window. */
+async function panelTabId() {
+  let w = await chrome.windows.getCurrent();
+  if (w.type !== "normal") w = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }); // popup-window fallback
+  const [t] = await chrome.tabs.query({ active: true, windowId: w.id });
+  return t?.id || 0;
+}
+
+/** Reads a tab (default: the current one). Null when the browser does not let Inkwell in. */
+async function readTab(tabId = 0) {
+  try {
+    tabId ||= await panelTabId();
+    if (!tabId) return null;
+    const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: grabPage });
+    const p = r?.result;
+    if (!p) return null;
+    WP.title = p.title || p.url;
+    WP.url = p.url;
+    WP.text = (p.text || "").replace(/[ \t]+\n/g, "\n").replace(/\n\s*\n+/g, "\n\n").trim();
+    WP.tabId = tabId;
+    updateCtxLine();
+    return { ...WP, sel: (p.sel || "").trim() };
+  } catch (e) {
+    console.warn("read tab", e);
+    toastAction("Inkwell cannot read this tab. Browser pages (settings, extension store, PDFs in Inkwell) stay closed; for other sites, allow access.", "Allow on all sites", async () => {
+      if (await P.requestAllSites()) toast("Allowed. Try again.");
+    }, 9000);
+    return null;
+  }
+}
+async function tabTexts() {
+  const p = await readTab();
+  if (!p) throw new Error("Could not read this tab.");
+  if (!p.text) throw new Error("This tab has no text.");
+  return [p.text];
+}
+
+/** Put the tab's text or selection into the web AI's prompt box (never sends it). */
+async function sendTabToWeb(what, tabId = 0, soon = false, fallbackSel = "") {
+  const p = await readTab(tabId);
+  let text;
+  if (what === "sel") {
+    const sel = p?.sel || fallbackSel;
+    if (!sel) return toast("Select text on the page first.");
+    text = p ? `From "${p.title}" (${p.url}):\n\n"${sel}"\n\n` : `"${sel}"\n\n`;
+  } else {
+    if (!p) return;
+    if (!p.text) return toast("This tab has no text.");
+    const MAX = 60000, cut = p.text.length > MAX;
+    text = `From "${p.title}" (${p.url}${cut ? ", text cut short" : ""}):\n\n${cut ? p.text.slice(0, MAX) : p.text}\n\n`;
+  }
+  return soon ? sendToWebSoon(text) : sendToWeb(text);
+}
+
+/** Find an AI search result in the tab and show it there. */
+async function findInTab(q) {
+  if (!q || !WP.tabId) return;
+  try {
+    await chrome.tabs.update(WP.tabId, { active: true });
+    await chrome.scripting.executeScript({
+      target: { tabId: WP.tabId }, args: [q],
+      func: (s) => { getSelection().removeAllRanges(); if (!window.find(s, false, false, true)) window.find(s.slice(0, 60), false, false, true); },
+    });
+  } catch { toast("Could not show it in the tab."); }
+}
+
+/** Right-click menu actions from the service worker ("panel.action" in session storage). */
+let panelLastT = 0;
+async function panelAction(a) {
+  if (!a || a.t === panelLastT || Date.now() - (a.t || 0) > 20000) return;
+  panelLastT = a.t;
+  chrome.storage.session.remove("panel.action").catch(() => {});
+  if (a.kind === "sel" && UI.chat && aiPane === "chat" && !needsKey()) {
+    const p = await readTab(a.tabId);
+    const sel = p?.sel || a.text;
+    if (!sel) return toast("Select text on the page first.");
+    setQuote({ page: 0, text: sel });
+    $("#prompt").focus();
+    return;
+  }
+  sendTabToWeb(a.kind === "sel" ? "sel" : "page", a.tabId, true, a.text);
+}
+async function initPanel() {
+  $("#ai-settings-btn").onclick = () => openSettings();
+  const r = await chrome.storage.session.get("panel.action").catch(() => ({}));
+  panelAction(r["panel.action"]);
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area === "session" && ch["panel.action"]?.newValue) panelAction(ch["panel.action"].newValue);
+  });
+}
+
 async function loadAiSettings() {
   AIS.key = await P.getSetting("ai.key", "");
   AIS.model = await P.getSetting("ai.model", AI.DEFAULTS.model);
@@ -3489,6 +3594,7 @@ async function webSendPdf() {
 }
 
 async function webSendPage() {
+  if (PANEL && !S.pdf) return sendTabToWeb("page");
   if (!S.pdf) return toast("Open a PDF first.");
   const texts = await pageTexts();
   const t = (texts[S.cur] || "").replace(/\n\s*\n+/g, "\n").trim();
@@ -3497,15 +3603,17 @@ async function webSendPage() {
 }
 
 function webSendSelection() {
+  if (PANEL && !S.pdf) return sendTabToWeb("sel");
   const s = selectionInfo() || selInfo;
   if (!s?.text) return toast("Select text in the PDF first.");
   sendToWeb(`From "${S.name}", page ${s.page}:\n\n"${s.text}"\n\n`);
 }
 
 function setAiOpen(open, focus = false) {
+  if (PANEL) open = true; // the side panel is the sidebar; the browser closes it
   document.body.classList.toggle("no-ai", !open);
   $("#btn-ai").classList.toggle("active", open);
-  P.setSetting("ui.ai", open);
+  if (!PANEL) P.setSetting("ui.ai", open);
   if (open && focus && $("#ai-chat").hidden === false) setTimeout(() => $("#prompt").focus(), 0);
   if (open && !$("#ai-web").hidden) loadWebSite(false);
   placeWeb();
@@ -3583,7 +3691,9 @@ function aiResetChat() {
   m.replaceChildren();
   const hello = document.createElement("div");
   hello.className = "msg hello";
-  hello.innerHTML = S.pdf
+  hello.innerHTML = PANEL && !S.pdf
+    ? "Ask anything about the web page in this tab. Inkwell reads the tab only when you ask or press <b>Send page</b>. Right-click selected text › <b>Send to Inkwell AI</b> to ask about a passage."
+    : S.pdf
     ? "Ask anything about this PDF. Answers link to pages like <b>p. 3</b> — click one to jump there. Select text with the <b>Select</b> tool to ask about a passage."
     : "Open a PDF, then ask questions about it here.";
   m.append(hello);
@@ -3593,6 +3703,7 @@ function aiResetChat() {
 
 function updateCtxLine(ctx) {
   const el = $("#ai-ctx");
+  if (PANEL && !S.pdf) { el.textContent = WP.url ? (ctx && ctx.mode !== "full" ? "excerpts · " : "") + WP.title : "this tab"; el.title = WP.url; return; }
   if (!S.pdf) { el.textContent = ""; return; }
   if (!ctx) { el.textContent = `${S.pdf.numPages} pages`; return; }
   el.textContent = ctx.mode === "full" ? `whole PDF sent · ${S.pdf.numPages} pages` : `excerpts · ${ctx.pages} of ${S.pdf.numPages} pages`;
@@ -3602,7 +3713,7 @@ function setQuote(q) {
   chat.quote = q;
   $("#sel-quote").hidden = !q;
   $("#chip-sel").hidden = !q;
-  if (q) $("#sel-quote span").textContent = `p. ${q.page}: “${q.text}”`;
+  if (q) $("#sel-quote span").textContent = `${q.page ? `p. ${q.page}: ` : ""}“${q.text}”`;
 }
 
 function addMsg(role, html, cls = "") {
@@ -3631,17 +3742,18 @@ function setBusy(busy) {
 }
 
 async function ask(question, { quote = chat.quote, forcePageImage = false } = {}) {
-  if (!S.pdf) { toast("Open a PDF first."); return; }
+  const web = PANEL && !S.pdf;
+  if (!S.pdf && !web) { toast("Open a PDF first."); return; }
   if (needsKey()) { setAiOpen(true); showAiPane("settings"); toast("Add your OpenRouter API key first."); return; }
   if (chat.abort) return;
   setAiOpen(true);
   showAiPane("chat");
-  const userText = quote ? `About this passage from page ${quote.page}:\n"${quote.text}"\n\n${question}` : question;
+  const userText = quote ? `About this passage${quote.page ? ` from page ${quote.page}` : ""}:\n"${quote.text}"\n\n${question}` : question;
   const u = addMsg("user", null);
   if (quote) {
     const qd = document.createElement("span");
     qd.className = "quote";
-    qd.textContent = `p. ${quote.page}: “${quote.text.length > 220 ? quote.text.slice(0, 220) + "…" : quote.text}”`;
+    qd.textContent = `${quote.page ? `p. ${quote.page}: ` : ""}“${quote.text.length > 220 ? quote.text.slice(0, 220) + "…" : quote.text}”`;
     u.append(qd);
   }
   u.append(document.createTextNode(question));
@@ -3649,20 +3761,21 @@ async function ask(question, { quote = chat.quote, forcePageImage = false } = {}
   const bot = addMsg("bot", "", "pending");
   const status = document.createElement("div");
   status.className = "status";
-  status.textContent = "Reading the PDF…";
+  status.textContent = web ? "Reading the page…" : "Reading the PDF…";
   bot.append(status);
   chat.abort = new AbortController();
   setBusy(true);
   let text = "";
   try {
-    const texts = await pageTexts();
-    const ctx = AI.buildContext(texts, question + " " + (quote?.text || ""), S.cur + 1, AIS.budget);
+    const texts = web ? await tabTexts() : await pageTexts();
+    const ctx = AI.buildContext(texts, question + " " + (quote?.text || ""), web ? 1 : S.cur + 1, AIS.budget);
     updateCtxLine(ctx);
     const curText = (texts[S.cur] || "").trim();
-    const scanned = curText.length < 30;
-    const sys = AI.systemPrompt(S.name, S.pdf.numPages, ctx, `- The user is currently looking at page ${S.cur + 1}.`);
+    const scanned = !web && curText.length < 30;
+    const sys = web ? AI.systemPrompt(WP.title, 1, ctx, "", WP.url)
+      : AI.systemPrompt(S.name, S.pdf.numPages, ctx, `- The user is currently looking at page ${S.cur + 1}.`);
     let content = userText;
-    if (forcePageImage || (scanned && /page|sayfa|this|bu /i.test(question))) {
+    if (!web && (forcePageImage || (scanned && /page|sayfa|this|bu /i.test(question)))) {
       status.textContent = "Attaching an image of the page…";
       content = [
         { type: "text", text: `${userText}\n\n(An image of page ${S.cur + 1} is attached.)` },
@@ -3708,7 +3821,8 @@ async function ask(question, { quote = chat.quote, forcePageImage = false } = {}
 
 async function aiSearch(q) {
   q = q.trim();
-  if (!q || !S.pdf) return;
+  const web = PANEL && !S.pdf;
+  if (!q || (!S.pdf && !web)) return;
   if (needsKey()) { showAiPane("settings"); toast("Add your OpenRouter API key first."); return; }
   if (chat.abort) return;
   const box = $("#search-results");
@@ -3716,29 +3830,29 @@ async function aiSearch(q) {
   chat.abort = new AbortController();
   setBusy(true);
   try {
-    const texts = await pageTexts();
-    const ctx = AI.buildContext(texts, q, S.cur + 1, AIS.budget);
+    const texts = web ? await tabTexts() : await pageTexts();
+    const ctx = AI.buildContext(texts, q, web ? 1 : S.cur + 1, AIS.budget);
     updateCtxLine(ctx);
     const reply = await AI.streamChat({
       baseUrl: AIS.baseUrl, apiKey: AIS.key, model: AIS.model, signal: chat.abort.signal, temperature: 0,
       messages: [
-        { role: "system", content: AI.systemPrompt(S.name, S.pdf.numPages, ctx, AI.SEARCH_INSTRUCTION) },
+        { role: "system", content: web ? AI.systemPrompt(WP.title, 1, ctx, AI.SEARCH_INSTRUCTION + " Use page 1 for every result.", WP.url) : AI.systemPrompt(S.name, S.pdf.numPages, ctx, AI.SEARCH_INSTRUCTION) },
         { role: "user", content: `Search: ${q}` },
       ],
     });
-    const results = AI.parseSearchJson(reply).filter((r) => r.page <= S.pdf.numPages);
+    const results = AI.parseSearchJson(reply).filter((r) => r.page <= (web ? 1 : S.pdf.numPages));
     box.replaceChildren();
     if (!results.length) { box.innerHTML = '<div class="status">Nothing found for that.</div>'; return; }
     for (const r of results) {
       const b = document.createElement("button");
       b.className = "result";
-      const pg = document.createElement("div"); pg.className = "pg"; pg.textContent = `Page ${r.page}`;
+      const pg = document.createElement("div"); pg.className = "pg"; pg.textContent = web ? "Show in tab" : `Page ${r.page}`;
       const qq = document.createElement("q"); qq.textContent = r.quote;
       const why = document.createElement("small"); why.textContent = r.why;
       b.append(pg);
       if (r.quote) b.append(qq);
       if (r.why) b.append(why);
-      b.onclick = () => goToPage(r.page, { quote: r.quote });
+      b.onclick = () => (web ? findInTab(r.quote) : goToPage(r.page, { quote: r.quote }));
       box.append(b);
     }
   } catch (e) {
@@ -3975,37 +4089,43 @@ function wire() {
   pn.addEventListener("focus", () => pn.select());
 
   viewer.addEventListener("scroll", onScroll, { passive: true });
-  // Ctrl+wheel zooms. A touchpad pinch also arrives as Ctrl+wheel, but as a stream of small deltas:
-  // re-rendering on each one queued work that kept zooming after the fingers lifted. Pinch deltas
-  // now only move a target scale; it is applied at most every 90 ms around the pointer, and the
-  // gesture state is dropped once events stop, so zooming ends with the fingers.
+  // Ctrl+wheel zooms. A touchpad pinch also arrives as Ctrl+wheel, but as a stream of small deltas.
+  // Re-rendering on each one was jerky and queued work that kept zooming after the fingers lifted.
+  // During a pinch the pages are only scaled with a CSS transform (GPU, every frame, around the
+  // pointer; Chromium sends delta = -100·ln(scale), so /100 follows the fingers 1:1 like GNOME Papers);
+  // the real re-render happens once, 140 ms after the last event, so zoom ends with the fingers.
   let wz = null;
-  const applyWz = () => {
+  const endWz = () => {
     const z = wz;
+    wz = null;
     if (!z) return;
-    z.timer = 0; z.last = performance.now();
-    if (Math.abs(z.want - S.scale) < 0.005) return;
-    const r = viewer.getBoundingClientRect();
-    const fx = z.x - r.left, fy = z.y - r.top;
-    const cx = viewer.scrollLeft + fx, cy = viewer.scrollTop + fy;
-    S.fit = false;
+    cancelAnimationFrame(z.raf);
+    pagesEl.style.transform = ""; pagesEl.style.transformOrigin = ""; pagesEl.style.willChange = "";
+    const want = Math.round(z.want * 100) / 100;
+    if (Math.abs(want - S.scale) < 0.005) return;
     const old = S.scale;
-    applyScale(Math.round(z.want * 100) / 100, false);
+    S.fit = false;
+    applyScale(want, false);
     const k = S.scale / old;
-    viewer.scrollLeft = cx * k - fx;
-    viewer.scrollTop = cy * k - fy;
+    viewer.scrollLeft = z.cx * k - z.fx;
+    viewer.scrollTop = z.cy * k - z.fy;
   };
   viewer.addEventListener("wheel", (e) => {
     if (!(e.ctrlKey || e.metaKey) || !S.pdf) return;
     e.preventDefault();
     const pinch = e.deltaMode === 0 && Math.abs(e.deltaY) < 50;
-    if (!pinch) { wz = null; zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1); return; }
-    if (!wz) wz = { want: S.scale, last: 0, timer: 0 };
-    wz.want = Math.max(0.25, Math.min(5, wz.want * Math.exp(-e.deltaY / 240)));
-    wz.x = e.clientX; wz.y = e.clientY;
+    if (!pinch) { endWz(); zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1); return; }
+    if (!wz) {
+      const r = viewer.getBoundingClientRect(), p = pagesEl.getBoundingClientRect();
+      const fx = e.clientX - r.left, fy = e.clientY - r.top;
+      wz = { want: S.scale, fx, fy, cx: viewer.scrollLeft + fx, cy: viewer.scrollTop + fy, ox: e.clientX - p.left, oy: e.clientY - p.top, raf: 0 };
+      pagesEl.style.transformOrigin = `${wz.ox}px ${wz.oy}px`;
+      pagesEl.style.willChange = "transform";
+    }
+    wz.want = Math.max(0.25, Math.min(5, wz.want * Math.exp(-e.deltaY / 100)));
+    if (!wz.raf) wz.raf = requestAnimationFrame(() => { if (wz) { wz.raf = 0; pagesEl.style.transform = `scale(${wz.want / S.scale})`; } });
     clearTimeout(wz.idle);
-    wz.idle = setTimeout(() => { if (!wz) return; if (wz.timer) { clearTimeout(wz.timer); applyWz(); } wz = null; }, 160);
-    if (!wz.timer) wz.timer = setTimeout(applyWz, Math.max(0, 90 - (performance.now() - wz.last)));
+    wz.idle = setTimeout(endWz, 140);
   }, { passive: false });
   watchPinch();
   // The view changes size with the window, the side panels and the tab bar; scrolling also re-checks,
@@ -4252,6 +4372,7 @@ function wire() {
 async function init() {
   // Desktop app: settings and notes of the older WebKit build, copied in once.
   if (D?.takeImport) await D.takeImport().then(async (d) => { if (d) { await P.importOld(d); await D.importDone(); } }).catch((e) => console.warn("import", e));
+  if (PANEL) { document.body.classList.add("panel"); document.title = "Inkwell AI"; }
   wire();
   const colors = await P.getSetting("colors", null);
   if (colors) Object.assign(S.color, colors);
@@ -4306,6 +4427,7 @@ async function init() {
   if (DESK) setWebSleep(await P.getSetting("web.sleep", 30));
   if (DESK) { setRestore(await P.getSetting("open.restore", true)); closedList = (await P.getSetting("closed.list", [])) || []; }
   showRecent();
+  if (PANEL) initPanel();
   const file = new URLSearchParams(location.search).get("file");
   if (file) openUrl(file);
   else if (D) D.startupFiles().then(async (f) => {

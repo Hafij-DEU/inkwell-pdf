@@ -2,6 +2,15 @@
 // and PDF links open in Inkwell instead of the browser's own viewer (can be turned off).
 
 const VIEWER = chrome.runtime.getURL("viewer.html");
+const PANEL = "viewer.html?panel=1"; // the AI sidebar alone, for any web page
+const WEB_PAGES = ["http://*/*", "https://*/*", "file:///*"];
+
+/** Open the AI side panel. Call it straight from a click/shortcut handler (before any await). */
+function openPanel(tab) {
+  const win = () => chrome.windows.create({ url: chrome.runtime.getURL(PANEL), type: "popup", width: 440, height: 780 });
+  if (!chrome.sidePanel?.open || !tab?.windowId) return win();
+  chrome.sidePanel.open({ windowId: tab.windowId }).catch((e) => { console.warn("side panel", e); win(); });
+}
 
 function viewerFor(url) {
   return url ? `${VIEWER}?file=${encodeURIComponent(url)}` : VIEWER;
@@ -62,6 +71,10 @@ chrome.runtime.onInstalled.addListener(async () => {
     checked: await autoOpen(),
     contexts: ["action"],
   });
+  chrome.sidePanel?.setOptions({ path: PANEL, enabled: true }).catch(() => {});
+  chrome.contextMenus.create({ id: "ai-panel", title: "Open Inkwell AI sidebar", contexts: ["action"] });
+  chrome.contextMenus.create({ id: "ai-page", title: "Ask Inkwell AI about this page", contexts: ["page"], documentUrlPatterns: WEB_PAGES });
+  chrome.contextMenus.create({ id: "ai-sel", title: "Send to Inkwell AI", contexts: ["selection"], documentUrlPatterns: WEB_PAGES });
   chrome.contextMenus.create({
     id: "open-link",
     title: "Open PDF in Inkwell",
@@ -79,6 +92,13 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "auto-open") {
     chrome.storage.local.set({ [AUTO_KEY]: !!info.checked });
+    return;
+  }
+  if (/^ai-/.test(info.menuItemId)) {
+    openPanel(tab); // first, while the click still counts as a user gesture
+    if (info.menuItemId !== "ai-panel") {
+      chrome.storage.session.set({ "panel.action": { kind: info.menuItemId === "ai-sel" ? "sel" : "page", tabId: tab?.id || 0, text: info.selectionText || "", t: Date.now() } });
+    }
     return;
   }
   const url = info.menuItemId === "open-link" ? info.linkUrl : info.pageUrl;
@@ -100,4 +120,8 @@ chrome.webNavigation.onBeforeNavigate.addListener(async (d) => {
   if (d.frameId !== 0 || d.tabId < 0 || !looksLikePdf(d.url) || /#noinkwell$/i.test(d.url)) return;
   if (!(await autoOpen())) return;
   chrome.tabs.update(d.tabId, { url: viewerFor(d.url) });
+});
+
+chrome.commands?.onCommand.addListener((cmd, tab) => {
+  if (cmd === "open-ai-panel") openPanel(tab);
 });

@@ -474,3 +474,10 @@ html.glass .menu, html.glass #selbar, html.glass #readbar, html.glass #settings-
 /* The PDF area keeps the plain look. */
 html.glass #viewer { --surface: #ffffff; --surface-2: #f7f7f8; --border: #d9d9de; border-radius: 14px 14px 0 0; margin-top: 8px; }
 html.glass.theme-dark #viewer { --surface: #2b2c31; --surface-2: #323339; --border: #44454d; }
+
+/* Extension side panel (viewer.html?panel=1): only the AI sidebar, for the browser's current tab */
+#ai-settings-btn { display: none; }
+body.panel #ai-settings-btn { display: inline-flex; }
+body.panel #toolbar, body.panel #tabs, body.panel #thumbs, body.panel #viewer, body.panel #splitter,
+body.panel #ai-close, body.panel #web-send-pdf { display: none !important; }
+body.panel #ai { width: auto !important; min-width: 0; max-width: none; flex: 1 1 auto; }
