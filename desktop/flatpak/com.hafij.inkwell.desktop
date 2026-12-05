@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Inkwell PDF
+Comment=Write on PDFs, add comments, ask AI
+Exec=inkwell-pdf %U
+Terminal=false
+Type=Application
+Icon=com.hafij.inkwell
+StartupWMClass=inkwell-pdf
+Categories=Office;Viewer;
+MimeType=application/pdf;

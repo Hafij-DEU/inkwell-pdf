@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.hafij.inkwell</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Inkwell PDF</name>
+  <summary>Write on PDFs, add comments, ask AI</summary>
+  <description>
+    <p>Inkwell PDF lets you annotate PDFs with pen, highlighter, text boxes, images, and comments, saved directly into the PDF or a Xournal++ .xopp file, with a built-in AI sidebar and offline Read Aloud.</p>
+  </description>
+  <launchable type="desktop-id">com.hafij.inkwell.desktop</launchable>
+  <url type="homepage">https://github.com/Hafij-DEU/inkwell-pdf</url>
+  <provides>
+    <mediatype>application/pdf</mediatype>
+  </provides>
+</component>

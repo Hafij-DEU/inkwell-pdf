@@ -1,4 +1,4 @@
-name: Desktop apps (.deb, Windows .exe)
+name: Desktop apps (.deb, .flatpak, Windows .exe)
 
 on:
   release:
@@ -37,6 +37,53 @@ jobs:
         with:
           name: inkwell-pdf-deb
           path: out/*.deb
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.collect.outputs.file }}" --clobber
+
+  flatpak:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Flatpak tooling & runtimes
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub \
+            org.freedesktop.Platform//24.08 \
+            org.freedesktop.Sdk//24.08 \
+            org.electronjs.Electron2.BaseApp//24.08
+
+      - name: Build unpacked Electron app
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          npm run web
+          npx electron-builder --linux dir
+
+      - name: Build Flatpak bundle
+        id: collect
+        run: |
+          v=$(node -p "require('./desktop/package.json').version")
+          mkdir -p out
+          flatpak-builder --user --force-clean --repo=desktop/flatpak-repo desktop/flatpak-build desktop/flatpak/com.hafij.inkwell.yml
+          flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo desktop/flatpak-repo "out/inkwell-pdf_${v}_x86_64.flatpak" com.hafij.inkwell
+          ls -lh out
+          echo "file=out/inkwell-pdf_${v}_x86_64.flatpak" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inkwell-pdf-flatpak
+          path: out/*.flatpak
 
       - name: Attach to the release
         if: github.event_name == 'release'
