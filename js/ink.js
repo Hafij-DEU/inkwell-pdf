@@ -363,9 +363,9 @@ export function hitItem(it, x, y, r) {
   return false;
 }
 
-/** Width from pen pressure (0..1). Mouse reports 0.5 -> nominal width. */
+/** Width from pen pressure (0..1). Missing pressure -> nominal 0.5; 0 pressure stays light instead of jumping to 0.5. */
 export function pressureWidth(base, pressure) {
-  const p = Math.max(0.05, Math.min(1, pressure || 0.5));
+  const p = pressure == null || Number.isNaN(pressure) ? 0.5 : Math.max(0.05, Math.min(1, pressure));
   return base * (0.35 + 1.3 * p);
 }
 

@@ -28,8 +28,17 @@ contextBridge.exposeInMainWorld("inkwellElectron", {
   startupFiles: () => call("startup_files"),
   pickOpen: () => call("pick_open"),
   pickSave: (name, ext, startPath) => call("pick_save", name, ext, startPath),
-  /** Path of a dropped file ("" for one that is not on disk). */
-  filePath: (file) => { try { return webUtils.getPathForFile(file) || ""; } catch { return ""; } },
+  /** Path of a dropped file ("" for one that is not on disk). Grants genuine OS-dropped doc files. */
+  filePath: (file) => {
+    try {
+      const p = webUtils.getPathForFile(file) || "";
+      if (p && /\.(pdf|xopp)$/i.test(p)) {
+        try { ipcRenderer.sendSync("grant_drop", [p]); } catch {}
+      }
+      return p;
+    } catch { return ""; }
+  },
+  requestFileGrant: (p) => call("request_file_grant", p),
   onOpenPaths: (fn) => on("open-paths", fn),
   setOpenMode: (mode) => call("set_open_mode", mode),
   newWindow: (paths) => call("new_window", paths),

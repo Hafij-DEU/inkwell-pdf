@@ -262,6 +262,25 @@ ipcMain.on("grant_drop", (e, paths) => {
 });
 
 handle("read_file", (e, p) => fs.promises.readFile(stOf(e).grants.authorize(p)));
+handle("request_file_grant", async (e, p) => {
+  const st = stOf(e);
+  const c = security.canonicalizeDocPath(p);
+  if (st.grants.isGranted(c.path)) return true;
+  if (!fs.existsSync(c.path)) throw new Error("file not found");
+  const r = await dialog.showMessageBox(st.win, {
+    type: "question",
+    buttons: ["Cancel", "Allow"],
+    defaultId: 1,
+    cancelId: 0,
+    noLink: true,
+    title: "Open file",
+    message: `Allow Inkwell PDF to open "${path.basename(c.path)}"?`,
+    detail: c.path,
+  });
+  if (r.response !== 1) return false;
+  grantWindowFiles(st, [c.path], true);
+  return true;
+});
 handle("file_size", (e, p) => { try { return fs.statSync(stOf(e).grants.authorize(p)).size; } catch { return null; } });
 handle("write_file", (e, p, bytes, expect) => {
   const target = stOf(e).grants.authorize(p);

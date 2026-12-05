@@ -52,6 +52,8 @@ const S = {
   texts: null,        // page texts for AI/find
   find: { q: "", hits: [], idx: -1 },
   penSeen: false,
+  penActive: 0,       // number of stylus pointers currently touching the screen
+  penUntil: 0,        // timestamp (performance.now()) until which palm touches are ignored
   dirty: false,
   file: { mode: "none", auto: true, target: "pdf", dirty: false, saving: false, pending: false, rewritable: undefined, fromFile: null },
   sel: null,          // { page, item } picked with the Move tool
@@ -245,7 +247,20 @@ async function openUrl(url) {
       return;
     }
     toast(url.startsWith("file:") ? "Opening…" : "Downloading PDF…", 60000);
-    const bytes = await P.fetchBytes(url);
+    let bytes;
+    try {
+      bytes = await P.fetchBytes(url);
+    } catch (err) {
+      if (url.startsWith("file:") && D?.requestFileGrant && /file access not granted/i.test(String(err?.message || err))) {
+        $("#toast").hidden = true;
+        const ok = await D.requestFileGrant(urlPath(url));
+        if (!ok) return false;
+        toast("Opening…", 60000);
+        bytes = await P.fetchBytes(url);
+      } else {
+        throw err;
+      }
+    }
     $("#toast").hidden = true;
     const name = decodeURIComponent(new URL(url).pathname.split("/").pop() || "document.pdf");
     await loadPdf(bytes, name, { url });
@@ -381,6 +396,10 @@ async function showRecent() {
 // (and kept in Inkwell's storage), the page you were on comes back; undo history starts fresh.
 const DESK = !!D && !D.android;
 const WINDOWS = DESK && /Windows/.test(navigator.userAgent);
+const COMPACT_TB = WINDOWS || !!D?.android;
+const isPenPointer = (e) => e.pointerType === "pen" || e.pointerType === "eraser";
+const isPenEraser = (e) => e.pointerType === "eraser" || (e.pointerType === "pen" && (e.button === 5 || e.button === 2 || !!(e.buttons & 32) || !!(e.buttons & 2)));
+const palmBlocked = () => S.penActive > 0 || performance.now() < S.penUntil;
 // Extension side panel (viewer.html?panel=1): only the AI sidebar, working on the browser's current tab.
 const PANEL = !D && typeof chrome !== "undefined" && !!chrome.scripting && new URLSearchParams(location.search).has("panel");
 const tabs = []; // { url, name, webId, webShown }
@@ -642,7 +661,7 @@ async function showOpenMenu(anchor) {
     b.append(name, sub);
     b.title = r.url?.startsWith("file:") ? urlPath(r.url) : r.url || r.name;
     b.onclick = () => { menu.hidden = true; openRecent(r); };
-    if (DESK && r.url?.startsWith("file:")) {
+    if (DESK && !D?.requestFileGrant && r.url?.startsWith("file:")) {
       D.size(urlPath(r.url)).then((n) => { if (n == null) { b.disabled = true; sub.textContent = "Not found · " + sub.textContent; } }).catch(() => {});
     }
     return b;
@@ -1005,8 +1024,23 @@ function watchPinch() {
     viewer.scrollTop = cy * k - fy;
   };
   const stop = (e) => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); };
+  // Detect stylus hover/approach early so a palm landing right before the nib is rejected.
+  const notePenProximity = (e) => {
+    if (!isPenPointer(e)) return;
+    S.penSeen = true;
+    S.penUntil = Math.max(S.penUntil, performance.now() + 450);
+    // Cancel any palm touch pan/pinch that started just before the stylus approached.
+    if (touches.size || hold || pinch) {
+      touches.clear(); pinch = null; hold = false;
+      document.querySelectorAll(".page > canvas.ink").forEach((c) => c._abortTouch?.());
+    }
+  };
+  viewer.addEventListener("pointerenter", notePenProximity, true);
+  viewer.addEventListener("pointermove", notePenProximity, true);
   viewer.addEventListener("pointerdown", (e) => {
+    if (isPenPointer(e)) { notePenProximity(e); return; }
     if (e.pointerType !== "touch") return;
+    if (palmBlocked()) return stop(e);
     touches.set(e.pointerId, [e.clientX, e.clientY]);
     if (hold) return stop(e);
     if (touches.size !== 2 || !S.pdf) return;
@@ -1017,6 +1051,7 @@ function watchPinch() {
   }, true);
   viewer.addEventListener("pointermove", (e) => {
     if (e.pointerType !== "touch" || !touches.has(e.pointerId)) return;
+    if (palmBlocked()) { touches.delete(e.pointerId); pinch = null; hold = false; return stop(e); }
     touches.set(e.pointerId, [e.clientX, e.clientY]);
     if (!hold) return;
     stop(e);
@@ -1031,7 +1066,7 @@ function watchPinch() {
   }, true);
   const up = (e) => {
     if (e.pointerType !== "touch" || !touches.has(e.pointerId)) return;
-    if (pinch && touches.size === 2) { zoomAt(pinch.want, two()); pinch = null; }
+    if (pinch && touches.size === 2 && !palmBlocked()) { zoomAt(pinch.want, two()); pinch = null; }
     touches.delete(e.pointerId);
     if (hold) stop(e);
     if (!touches.size) hold = false; // the other finger stays a scroll/zoom gesture until it lifts
@@ -1518,6 +1553,7 @@ function capture(el, e) {
 
 function attachInk(canvas, i) {
   let stroke = null, erasing = null, raf = 0, base = null, panning = null, moving = null, boxing = null, hlText = null;
+  let activeId = null, activeType = null, lastPr = 0.45;
   // Highlighter started on text: it marks whole characters, like a text selection (as in Edge).
   const hlTextMove = () => {
     raf = 0;
@@ -1541,19 +1577,46 @@ function attachInk(canvas, i) {
     drawItem(ctx, stroke);
   };
 
-  const addPoint = (e) => {
+  const addPoint = (e, first = false) => {
     const [x, y] = pdfPoint(canvas, e);
     stroke.pts.push(x, y);
-    if (stroke.pr) stroke.pr.push(pressureWidth(stroke.width, e.pressure));
+    if (stroke.pr) {
+      const raw = typeof e.pressure === "number" && Number.isFinite(e.pressure) ? e.pressure : 0;
+      if (first) lastPr = raw > 0 ? raw : 0.35;
+      else if (raw > 0) lastPr = lastPr * 0.35 + raw * 0.65;
+      stroke.pr.push(pressureWidth(stroke.width, lastPr));
+    }
+  };
+
+  const releasePen = () => {
+    if (activeType !== "pen") return;
+    S.penActive = Math.max(0, S.penActive - 1);
+    S.penUntil = Math.max(S.penUntil, performance.now() + 350);
+    document.body.classList.toggle("pen-drawing", S.penActive > 0);
   };
 
   canvas.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
-    if (e.pointerType === "pen") S.penSeen = true;
-    // With a stylus around, fingers scroll instead of drawing.
-    if (e.pointerType === "touch" && S.penSeen) {
-      panning = { x: e.clientX, y: e.clientY, sl: viewer.scrollLeft, st: viewer.scrollTop };
-      capture(canvas, e);
+    const pen = isPenPointer(e);
+    if (pen) {
+      S.penSeen = true;
+      S.penUntil = Math.max(S.penUntil, performance.now() + 450);
+      // If a palm touch started panning just before the stylus landed, cancel the palm pan so the stylus wins.
+      if (activeType === "touch") end();
+      if (activeId !== null) return;
+    } else if (e.pointerType === "touch") {
+      // Reject palm/finger touches while a stylus is active or hovering nearby.
+      if (activeType === "pen" || palmBlocked()) { if (e.cancelable) e.preventDefault(); return; }
+      if (activeId !== null) return;
+      // With a stylus around, fingers scroll instead of drawing.
+      if (S.penSeen) {
+        activeId = e.pointerId;
+        activeType = "touch";
+        panning = { x: e.clientX, y: e.clientY, sl: viewer.scrollLeft, st: viewer.scrollTop };
+        capture(canvas, e);
+        return;
+      }
+    } else if (activeId !== null) {
       return;
     }
     hideSelbar();
@@ -1561,7 +1624,7 @@ function attachInk(canvas, i) {
     // Drawing never keeps focus in a text box, so tool shortcut keys keep working.
     if (document.activeElement?.matches?.("input, textarea")) document.activeElement.blur();
     // Stylus eraser end, or the barrel button held down: erase, whatever the tool is.
-    const tool = e.pointerType === "pen" && (e.buttons & 32 || e.buttons & 2) ? "eraser" : S.tool;
+    const tool = isPenEraser(e) ? "eraser" : S.tool;
     if (tool === "note") {
       e.preventDefault();
       const [x, y] = pdfPoint(canvas, e);
@@ -1580,6 +1643,8 @@ function attachInk(canvas, i) {
       const hit = [...itemsOf(i)].reverse().find((it) => it.type === "text" && hitItem(it, x, y, 2));
       if (hit) { editText(i, hit); return; }
       // Click = a text box that grows with the text; drag = a box of that width (the text wraps).
+      activeId = e.pointerId; activeType = pen ? "pen" : e.pointerType;
+      if (pen) { S.penActive++; document.body.classList.add("pen-drawing"); }
       capture(canvas, e);
       boxing = { x0: x, y0: y, x, y, el: null };
       return;
@@ -1592,15 +1657,21 @@ function attachInk(canvas, i) {
       const it = resize ? cur : topItemAt(i, x, y);
       select(i, it);
       if (it) {
+        activeId = e.pointerId; activeType = pen ? "pen" : e.pointerType;
+        if (pen) { S.penActive++; document.body.classList.add("pen-drawing"); }
         capture(canvas, e);
         moving = { it, x0: x, y0: y, lx: x, ly: y, resize, before: geometry(it), ratio: it.type === "image" ? it.h / it.w : 1,
           text: it.type === "text" ? textStart(it) : null };
       }
       return;
     }
+    activeId = e.pointerId;
+    activeType = pen ? "pen" : e.pointerType;
+    if (pen) { S.penActive++; document.body.classList.add("pen-drawing"); }
     capture(canvas, e);
     e.preventDefault();
-    if (tool === "highlighter" && e.pointerType !== "touch" && !e.ctrlKey) {
+    // On desktop/browser, highlighter over text snaps to characters; on Android tablet stylus, freehand marker avoids OS selection handles.
+    if (tool === "highlighter" && e.pointerType !== "touch" && !(D?.android && pen) && !e.ctrlKey) {
       snapReset();
       const a = snapOnText(e.clientX, e.clientY) && snapCaret(e.clientX, e.clientY);
       if (a) {
@@ -1618,12 +1689,12 @@ function attachInk(canvas, i) {
       const c = hexToRgb(S.color[tool]);
       stroke = {
         type: "stroke", tool, color: tool === "highlighter" ? hlColor(S.color.highlighter) : [...c, 1], width: w,
-        pts: [], pr: tool === "pen" && e.pointerType === "pen" ? [] : null,
+        pts: [], pr: tool === "pen" && pen ? [] : null,
       };
       base = document.createElement("canvas");
       base.width = canvas.width; base.height = canvas.height;
       base.getContext("2d").drawImage(tool === "highlighter" ? S.pages[i].hl : canvas, 0, 0);
-      addPoint(e);
+      addPoint(e, true);
       frame();
     } else if (tool === "eraser") {
       erasing = { t: "remove", page: i, list: [] };
@@ -1635,6 +1706,12 @@ function attachInk(canvas, i) {
     // Highlighter hover: over text it selects text (Edge-style), so show the text cursor there.
     if (S.tool === "highlighter" && !e.buttons && e.pointerType === "mouse") {
       canvas.classList.toggle("over-text", snapOnText(e.clientX, e.clientY, 4));
+    }
+    if (activeId !== null && e.pointerId !== activeId) return;
+    if (activeType === "pen") {
+      S.penUntil = Math.max(S.penUntil, performance.now() + 450);
+      // Some Android WebViews emit hover moves (buttons === 0) if pointerup was missed: finish cleanly.
+      if (e.buttons === 0 && (stroke || erasing || hlText)) { end(e); return; }
     }
     if (panning) {
       viewer.scrollLeft = panning.sl - (e.clientX - panning.x);
@@ -1689,11 +1766,17 @@ function attachInk(canvas, i) {
       }
       if (!raf) raf = requestAnimationFrame(frame);
     } else if (erasing) {
-      eraseAt(i, e, erasing);
+      const co = e.getCoalescedEvents?.();
+      for (const ev of co?.length ? co : [e]) eraseAt(i, ev, erasing);
     }
   });
 
-  const end = () => {
+  const end = (e) => {
+    // Ignore pointerup/pointercancel from another finger or resting palm while stylus is active!
+    if (e && activeId !== null && e.pointerId !== activeId) return;
+    releasePen();
+    activeId = null;
+    activeType = null;
     panning = null;
     if (hlText) {
       cancelAnimationFrame(raf); raf = 0;
@@ -1749,8 +1832,9 @@ function attachInk(canvas, i) {
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
   canvas.addEventListener("lostpointercapture", end);
-  // A second finger turns the touch into pinch zoom: drop what the first finger started.
+  // A second finger turns a touch gesture into pinch zoom — NEVER abort an active stylus stroke.
   canvas._abortTouch = () => {
+    if (activeType !== "touch") return;
     if (stroke) { cancelAnimationFrame(raf); raf = 0; stroke = null; base = null; drawInk(i); }
     if (boxing) { boxing.el?.remove(); boxing = null; }
     if (hlText) { hlText = null; getSelection().removeAllRanges(); document.body.classList.remove("hl-drag"); snapDragging = false; }
@@ -1952,7 +2036,7 @@ function syncTextUi() {
   const a = activeText();
   const show = S.tool === "text" || !!a;
   $("#text-opts").hidden = !show;
-  $("#widths").hidden = (WINDOWS || show) && !(S.tool in S.widthIdx);
+  $("#widths").hidden = (COMPACT_TB || show) && !(S.tool in S.widthIdx);
   const size = a ? a.item.size : S.textSize;
   if (document.activeElement !== $("#text-size")) $("#text-size").value = +(+size).toFixed(1);
   $$(".tsize").forEach((b) => b.classList.toggle("active", Math.abs(+b.dataset.size - size) < 0.05));
@@ -1963,10 +2047,21 @@ function syncTextUi() {
   const hasColor = S.tool in S.color || !!a || !!activeNote();
   $("#colors").style.visibility = hasColor ? "" : "hidden";
   $(".color-pick").style.visibility = hasColor ? "" : "hidden";
-  if (WINDOWS) {
+  if (COMPACT_TB) {
     $("#colors").hidden = !hasColor;
     $(".color-pick").hidden = !hasColor;
   }
+  syncAndroidDockOpts();
+}
+
+function syncAndroidDockOpts() {
+  if (!D?.android) return;
+  const opts = $("#m-dock-opts");
+  if (!opts) return;
+  const any = !$("#colors").hidden || !$(".color-pick").hidden || !$("#widths").hidden || !$("#text-opts").hidden;
+  opts.hidden = !any;
+  document.body.classList.toggle("m-dock-has-opts", any && !document.body.classList.contains("m-dock-min"));
+  placeWeb();
 }
 
 // images
@@ -4110,19 +4205,23 @@ function wire() {
   });
   onImageLoad(debounce(() => { S.pages.forEach((st, i) => { if (st.rendered) drawInk(i); }); refreshThumbInk(); }, 50));
   const menu = $("#save-menu");
-  $("#btn-more").onclick = (e) => {
-    e.stopPropagation();
-    if (!menu.hidden) { menu.hidden = true; return; }
+  const showSaveMenu = (anchor) => {
     $("#opt-autosave").checked = S.file.auto;
     $$('input[name="save-target"]').forEach((r) => (r.checked = r.value === S.file.target));
     const xf = S.xoppFound || S.xoppHandle;
     $("#menu-rmxopp").hidden = !xf;
     if (xf) $("#menu-rmxopp").textContent = `Remove ${xf.name}…`;
-    const r = e.currentTarget.getBoundingClientRect();
+    const r = anchor.getBoundingClientRect();
     menu.hidden = false;
     menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.left)) + "px";
     menu.style.top = r.bottom + 4 + "px";
   };
+  $("#btn-more").onclick = (e) => {
+    e.stopPropagation();
+    if (!menu.hidden) { menu.hidden = true; return; }
+    showSaveMenu(e.currentTarget);
+  };
+  window._inkwellShowSaveMenu = showSaveMenu;
   menu.onclick = (e) => {
     const m = e.target.closest("[data-m]")?.dataset.m;
     if (!m) return;
@@ -4484,6 +4583,96 @@ function wire() {
   window.addEventListener("pagehide", flushAll);
 }
 
+function initAndroidUi() {
+  const dockBar = $("#m-dock-bar");
+  const dockOpts = $("#m-dock-opts");
+  const findBar = $("#m-find-bar");
+  const moreBtn = $("#m-more-btn");
+  const moreMenu = $("#m-more-menu");
+  const collapseBtn = $("#m-dock-collapse");
+  const expandBtn = $("#m-dock-expand");
+  const aiFab = $("#m-ai-fab");
+  if (!dockBar || !dockOpts || !findBar) return;
+
+  // Move tools, options, and find bar into Android's floating bottom dock & expandable search strip.
+  dockBar.insertBefore($("#tools"), collapseBtn);
+  dockOpts.append($("#colors"), $(".color-pick"), $("#widths"), $("#text-opts"));
+  findBar.insertBefore($("#find"), $("#m-find-close"));
+
+  const syncLayout = () => {
+    const phone = innerWidth < 768;
+    document.body.classList.toggle("m-phone", phone);
+    document.body.classList.toggle("m-tablet", !phone);
+    if (phone) document.body.classList.add("no-thumbs");
+    syncAndroidDockOpts();
+    placeWeb();
+  };
+  syncLayout();
+  window.addEventListener("resize", syncLayout);
+
+  // Minimize / restore bottom tool dock for distraction-free reading.
+  const setDockMin = (min) => {
+    document.body.classList.toggle("m-dock-min", min);
+    expandBtn.hidden = !min;
+    syncAndroidDockOpts();
+  };
+  collapseBtn.onclick = () => setDockMin(true);
+  expandBtn.onclick = () => setDockMin(false);
+
+  // Small clickable AI button -> expands bottom sheet (phone) / floating card (tablet); minimize collapses back to button.
+  aiFab.onclick = () => setAiOpen(true, true);
+  $("#ai-close").title = "Minimize AI";
+  const handle = $(".m-sheet-handle");
+  if (handle) handle.onclick = () => setAiOpen(false);
+
+  // Expandable Find bar
+  $("#m-search-btn").onclick = () => {
+    findBar.hidden = !findBar.hidden;
+    if (!findBar.hidden) { $("#find-input").focus(); $("#find-input").select?.(); }
+  };
+  $("#m-find-close").onclick = () => { findBar.hidden = true; };
+
+  // Overflow More menu (⋯)
+  moreBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (!moreMenu.hidden) { moreMenu.hidden = true; return; }
+    const r = moreBtn.getBoundingClientRect();
+    moreMenu.hidden = false;
+    moreMenu.style.left = Math.max(8, Math.min(innerWidth - moreMenu.offsetWidth - 8, r.right - moreMenu.offsetWidth)) + "px";
+    moreMenu.style.top = r.bottom + 4 + "px";
+    placeWeb();
+  };
+  moreMenu.onclick = (e) => {
+    const act = e.target.closest("[data-mm]")?.dataset.mm;
+    if (!act) return;
+    moreMenu.hidden = true;
+    placeWeb();
+    if (act === "recent") showOpenMenu(moreBtn);
+    else if (act === "save-menu") window._inkwellShowSaveMenu?.(moreBtn);
+    else if (act === "thumbs") $("#btn-sidebar").click();
+    else if (act === "zoom-out") $("#btn-zoom-out").click();
+    else if (act === "zoom-fit") { S.fit = true; if (S.pdf) applyScale(fitScale()); }
+    else if (act === "zoom-in") $("#btn-zoom-in").click();
+    else if (act === "image") $("#btn-image").click();
+    else if (act === "addpage") $("#btn-addpage").click();
+    else if (act === "read") $("#btn-read").click();
+    else if (act === "settings") openSettings();
+    else if (act === "help") $("#btn-help").click();
+  };
+  document.addEventListener("pointerdown", (e) => {
+    if (!moreMenu.hidden && !e.target.closest?.("#m-more-menu, #m-more-btn")) { moreMenu.hidden = true; placeWeb(); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { moreMenu.hidden = true; findBar.hidden = true; placeWeb(); }
+  });
+  // On Phone, tapping a page thumbnail closes the overlay drawer automatically.
+  $("#thumbs").addEventListener("click", (e) => {
+    if (document.body.classList.contains("m-phone") && e.target.closest(".thumb")) {
+      document.body.classList.add("no-thumbs");
+    }
+  });
+}
+
 async function init() {
   // Desktop app: settings and notes of the older WebKit build, copied in once.
   if (D?.takeImport) await D.takeImport().then(async (d) => { if (d) { await P.importOld(d); await D.importDone(); } }).catch((e) => console.warn("import", e));
@@ -4511,9 +4700,12 @@ async function init() {
   if (D) {
     document.body.classList.add("desktop");
     if (WINDOWS) document.body.classList.add("windows");
-    if (D.android) document.body.classList.add("android");
+    if (D.android) {
+      document.body.classList.add("android");
+      initAndroidUi();
+    }
     if (D.android || WINDOWS) {
-      // Wrapped toolbars: panels below them follow their real height.
+      // Wrapped/adaptive toolbars: panels below them follow their real height.
       const tb = $("#toolbar");
       new ResizeObserver(() => document.documentElement.style.setProperty("--tb-h", tb.offsetHeight + "px")).observe(tb);
     }
@@ -4530,7 +4722,8 @@ async function init() {
       openLink(a.href);
     }, true);
   }
-  setAiOpen(await P.getSetting("ui.ai", true));
+  // On Android, AI starts minimized as the small floating AI button so the PDF is unobstructed.
+  setAiOpen(D?.android ? false : await P.getSetting("ui.ai", true));
   applyAiTabs();
   setTool("select"); // Inkwell always starts in Select text (the owner's choice); pen etc. are one key away
   hlFade = Math.min(0.9, Math.max(0, +(await P.getSetting("hl.fade", 0)) || 0));

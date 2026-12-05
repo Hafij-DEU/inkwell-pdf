@@ -118,8 +118,14 @@
   <button class="tb" id="btn-help" title="How to use Inkwell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17h.01"/></svg></button>
   <button class="tb" id="btn-settings" title="Settings"><svg><use href="#i-settings"/></svg></button>
   <button class="tb ai-toggle" id="btn-ai" title="AI sidebar (Ctrl+J)"><svg><use href="#i-ai"/></svg><span>AI</span></button>
+  <button class="tb android-only" id="m-search-btn" title="Find in PDF" aria-label="Find in PDF"><svg><use href="#i-search"/></svg></button>
+  <button class="tb android-only" id="m-more-btn" title="More options" aria-label="More options" aria-haspopup="menu"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button>
   </div>
 </header>
+
+<div id="m-find-bar" class="android-only" hidden>
+  <button class="tb small" id="m-find-close" title="Close search" aria-label="Close search"><svg><use href="#i-close"/></svg></button>
+</div>
 
 <nav id="tabs" role="tablist" aria-label="Open PDFs" hidden></nav>
 
@@ -148,6 +154,7 @@
   </section>
   <div id="splitter" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
   <aside id="ai" aria-label="AI sidebar">
+    <div class="m-sheet-handle android-only" aria-hidden="true"><span></span></div>
     <div class="ai-head">
       <div class="ai-tabs" role="tablist">
         <button role="tab" class="ai-tab" data-tab="web" aria-selected="true" title="AI websites (Gemini, ChatGPT, Claude…) with your own login">Web</button>
@@ -200,8 +207,6 @@
         <button type="button" class="chip" id="web-open" title="Open the site in a tab, e.g. to sign in">Open in tab</button>
       </div>
       <iframe id="web-frame" title="Web AI" allow="clipboard-read; clipboard-write; microphone"></iframe>
-      <p class="note web-note ext-only">Uses your own login on the site. If sign-in does not work here, use Open in tab, sign in there, then reload this tab. The site cannot see the PDF by itself: Send PDF attaches the file (with your ink) to the prompt; Send page / Send selection puts text into its prompt box. Nothing is sent until you press Send on the site.</p>
-      <p class="note web-note desktop-only">Uses your own login: sign in on the site right here, once; Inkwell remembers it. The site cannot see the PDF by itself: Send PDF attaches the file (with your ink) to the prompt; Send page / Send selection puts text into its prompt box. Nothing is sent until you press Send on the site.</p>
     </div>
 
   </aside>
@@ -247,6 +252,35 @@
   <button role="menuitem" data-m="export">Export flattened PDF<kbd>Ctrl+E</kbd></button>
   <button role="menuitem" data-m="xopp">Save a .xopp copy<kbd>Ctrl+Alt+S</kbd></button>
 </div>
+
+<div id="m-more-menu" class="menu android-only" role="menu" hidden>
+  <button role="menuitem" data-mm="recent">Recent files…</button>
+  <button role="menuitem" data-mm="save-menu">Save options &amp; export…</button>
+  <button role="menuitem" data-mm="thumbs" class="m-phone-only">Page previews</button>
+  <hr class="m-phone-only">
+  <div class="m-zoom-row m-phone-only">
+    <span>Zoom</span>
+    <button type="button" class="tb small" data-mm="zoom-out" title="Zoom out"><svg><use href="#i-zoom-out"/></svg></button>
+    <button type="button" class="chip" data-mm="zoom-fit">Fit</button>
+    <button type="button" class="tb small" data-mm="zoom-in" title="Zoom in"><svg><use href="#i-zoom-in"/></svg></button>
+  </div>
+  <hr>
+  <button role="menuitem" data-mm="image">Insert image…</button>
+  <button role="menuitem" data-mm="addpage">Add blank page</button>
+  <button role="menuitem" data-mm="read" class="m-phone-only">Read aloud</button>
+  <hr>
+  <button role="menuitem" data-mm="settings" class="m-phone-only">Settings</button>
+  <button role="menuitem" data-mm="help">How to use Inkwell</button>
+</div>
+
+<div id="m-dock" class="android-only" role="toolbar" aria-label="Annotation tools">
+  <div id="m-dock-opts" hidden></div>
+  <div id="m-dock-bar">
+    <button type="button" class="tb small" id="m-dock-collapse" title="Hide tools" aria-label="Hide tools"><svg><use href="#i-down"/></svg></button>
+  </div>
+</div>
+<button type="button" id="m-dock-expand" class="m-fab m-dock-fab android-only" hidden title="Show tools" aria-label="Show tools"><svg><use href="#i-pen"/></svg></button>
+<button type="button" id="m-ai-fab" class="m-fab m-ai-fab android-only" title="Open AI" aria-label="Open AI"><svg><use href="#i-ai"/></svg><span>AI</span></button>
 
 <div id="readbar" hidden role="toolbar" aria-label="Read aloud">
   <button class="tb small" id="ra-prev" title="Previous sentence" aria-label="Previous sentence"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>

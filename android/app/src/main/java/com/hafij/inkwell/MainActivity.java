@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
@@ -15,6 +16,7 @@ import android.util.Base64;
 import android.util.Xml;
 import android.view.ActionMode;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -87,6 +89,9 @@ public class MainActivity extends Activity {
         created = getSharedPreferences("created", MODE_PRIVATE);
         root = new FrameLayout(this);
         main = new WebView(this);
+        // Disable Android 14+ system stylus handwriting interception and focus outline on the canvas WebView.
+        if (Build.VERSION.SDK_INT >= 34) main.setAutoHandwritingEnabled(false);
+        if (Build.VERSION.SDK_INT >= 26) main.setDefaultFocusHighlightEnabled(false);
         root.addView(main, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
@@ -361,6 +366,22 @@ public class MainActivity extends Activity {
         super.onPause();
         // Save now: the app may be closed while it is in the background.
         if (main != null) js("dispatchEvent(new Event('pagehide'))");
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (main != null) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                int idx = ev.getActionIndex();
+                int tool = ev.getToolType(idx);
+                if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
+                    // Deliver low-latency unbuffered stylus coordinates directly to WebView.
+                    main.requestUnbufferedDispatch(ev);
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override

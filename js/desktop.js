@@ -102,6 +102,7 @@ const electronD = E ? (() => {
   pickSave: (name, ext, startPath = null) => E.pickSave(name, ext, startPath),
   /** Absolute path of a file dropped on the window, or "". */
   filePath: (file) => E.filePath(file),
+  requestFileGrant: typeof E.requestFileGrant === "function" ? (p) => clean(E.requestFileGrant(p)) : null,
   // Dropped PDFs come through the page's own drop handler (it asks filePath).
   onDrop() {},
   onOpenPaths: (fn) => E.onOpenPaths((p) => fn(p || [])),

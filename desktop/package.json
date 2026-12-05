@@ -1,7 +1,7 @@
 {
   "name": "inkwell-pdf",
   "productName": "Inkwell PDF",
-  "version": "0.8.9",
+  "version": "0.8.10",
   "description": "Write on PDFs, add comments, ask AI",
   "homepage": "https://github.com/Hafij-DEU/inkwell-pdf",
   "author": { "name": "Hafij-DEU", "email": "hafij-deu@users.noreply.github.com" },
