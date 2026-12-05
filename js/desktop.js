@@ -13,14 +13,17 @@ const callAs = (id, fn, ...args) => new Promise((res, rej) => {
 });
 const call = (fn, ...args) => callAs("c" + ++seq, fn, ...args);
 const handlers = { drop: null, save: null };
+const ttsRanges = new Map();
 if (A) {
   globalThis.__inkwellA = {
     done(id, ok, value) {
+      ttsRanges.delete(id);
       const w = waiting.get(id);
       if (!w) return;
       waiting.delete(id);
       if (ok) w.res(value); else w.rej(new Error(String(value)));
     },
+    ttsRange(id, start, end) { ttsRanges.get(id)?.(start, end); },
     drop(paths) { handlers.drop?.(paths || []); },
     save() { handlers.save?.(); },
   };
@@ -74,6 +77,23 @@ const androidD = A ? {
     try { const r = await call("webEval", js); return r ? JSON.parse(r) : null; } catch { return null; }
   },
   onWebSave(fn) { handlers.save = fn; },
+  /** Native Android TextToSpeech (Android WebView has no window.speechSynthesis). */
+  tts: typeof A.ttsSpeak === "function" ? {
+    async voices() { return JSON.parse((await call("ttsVoices")) || "[]"); },
+    speak(text, voiceId, rate, onRange) {
+      const id = "tts" + ++seq;
+      if (onRange) ttsRanges.set(id, onRange);
+      return callAs(id, "ttsSpeak", String(text || ""), String(voiceId || ""), Number(rate) || 1)
+        .finally(() => ttsRanges.delete(id));
+    },
+    stop() {
+      ttsRanges.clear();
+      for (const [id, w] of [...waiting.entries()]) {
+        if (id.startsWith("tts")) { waiting.delete(id); w.res(""); }
+      }
+      try { A.ttsStop(); } catch {}
+    },
+  } : null,
 } : null;
 
 // ---- Linux desktop app (Electron): the same calls through the preload bridge "inkwellElectron".

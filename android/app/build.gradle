@@ -24,7 +24,7 @@ abstract class CopyWebTask extends DefaultTask {
             into out
         }
         project.copy {
-            from new File(root, 'desktop/src-tauri/src/web-bridge.js')
+            from new File(root, 'desktop/electron/web-bridge.js')
             into out
         }
     }
@@ -33,7 +33,7 @@ abstract class CopyWebTask extends DefaultTask {
 def copyWeb = tasks.register('copyWeb', CopyWebTask) {
     webRoot = rootProject.file('..')
     webFiles.from(fileTree(webRoot) {
-        include 'viewer.html', 'css/**', 'js/**', 'vendor/**', 'icons/**', 'desktop/src-tauri/src/web-bridge.js'
+        include 'viewer.html', 'css/**', 'js/**', 'vendor/**', 'icons/**', 'desktop/electron/web-bridge.js'
         exclude '**/*.map'
     })
     outputDir = layout.buildDirectory.dir('generated/webassets')
@@ -47,8 +47,8 @@ android {
         applicationId 'com.hafij.inkwell'
         minSdk 26
         targetSdk 35
-        versionCode 810
-        versionName '0.8.10'
+        versionCode 811
+        versionName '0.8.11'
     }
 
     signingConfigs {

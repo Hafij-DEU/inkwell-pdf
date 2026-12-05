@@ -164,17 +164,33 @@ body.android.m-dock-has-opts .m-ai-fab { bottom: 122px; }
 body.android.m-tablet .m-ai-fab { bottom: 16px; right: 16px; }
 body.android:not(.no-ai) .m-ai-fab { display: none; }
 
-/* Android AI Panel: bottom sheet on Phone, floating right card on Tablet (both minimize back to small AI button) */
-.m-sheet-handle { display: flex; justify-content: center; padding: 6px 0 2px; cursor: pointer; }
-.m-sheet-handle span { width: 38px; height: 4px; border-radius: 999px; background: var(--border); }
-body.android.m-tablet .m-sheet-handle { display: none; }
+/* Android AI Panel: roomy near-fullscreen sheet on Phone (toggleable to 52vh split), floating right card on Tablet */
+.m-sheet-handle { display: flex; justify-content: center; padding: 4px 0 1px; cursor: pointer; }
+.m-sheet-handle span { width: 36px; height: 4px; border-radius: 999px; background: var(--border); }
+body.android.m-tablet .m-sheet-handle,
+body.android.m-tablet #m-ai-size { display: none; }
 body.android.m-phone #ai {
-  position: fixed; left: 6px; right: 6px; top: auto; bottom: 6px;
-  width: auto !important; min-width: 0; max-width: none;
-  height: min(64vh, calc(100vh - var(--tb-h) - 16px));
-  border-radius: 18px; border: 1px solid var(--border);
+  position: fixed; left: 0; right: 0; top: calc(var(--tb-h) + 4px); bottom: 0;
+  width: auto !important; min-width: 0; max-width: none; height: auto;
+  border-radius: 14px 14px 0 0; border: 1px solid var(--border); border-bottom: 0; border-left: 0; border-right: 0;
   box-shadow: 0 -8px 34px rgba(0,0,0,.32); z-index: 26; overflow: hidden;
 }
+body.android.m-phone.m-ai-half #ai {
+  top: auto; bottom: 0; height: 52vh;
+}
+body.android.m-phone #ai .ai-head {
+  padding: 2px 6px; min-height: 32px; gap: 4px;
+}
+body.android.m-phone #ai .ai-head:has(.ai-tabs[hidden]) #m-ai-size { margin-left: auto; }
+body.android.m-phone #ai .web-bar {
+  flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+  padding: 4px 8px; gap: 6px;
+}
+body.android.m-phone #ai .web-bar::-webkit-scrollbar { display: none; }
+body.android.m-phone #ai .web-bar .chip {
+  flex: none; white-space: nowrap; padding: 4px 10px; font-size: 12px;
+}
+body.android #web-open { display: none; }
 body.android.m-tablet #ai {
   position: fixed; right: 12px; top: calc(var(--tb-h) + 10px); bottom: 76px; left: auto;
   width: min(400px, 44vw) !important; min-width: 300px; max-width: none;

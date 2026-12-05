@@ -12,6 +12,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.util.Base64;
 import android.util.Xml;
 import android.view.ActionMode;
@@ -48,6 +51,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -82,6 +86,10 @@ public class MainActivity extends Activity {
     private byte[] pendingBytes;
     private ValueCallback<Uri[]> chooserCb;
     private volatile boolean textMenu = true; // Android's Copy/Share bar (off over PDF text: the page shows its own)
+    private TextToSpeech tts;
+    private volatile boolean ttsReady;
+    private boolean ttsStarting;
+    private final List<Runnable> ttsWaiters = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -399,6 +407,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         io.shutdown();
+        if (tts != null) {
+            try { tts.stop(); tts.shutdown(); } catch (Exception ignored) { }
+            tts = null;
+        }
         if (web != null) web.destroy();
         main.destroy();
         super.onDestroy();
@@ -464,10 +476,14 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setSupportMultipleWindows(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        web.setFocusable(true);
+        web.setFocusableInTouchMode(true);
         // Sign-in pages refuse app web views ("; wv" in the user agent).
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
@@ -505,6 +521,83 @@ public class MainActivity extends Activity {
         lp.height = Math.max(1, (int) Math.round(h));
         web.setLayoutParams(lp);
         web.setVisibility(visible && w > 0 && h > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    // ------------------------------------------------------------------ native TextToSpeech (Read aloud)
+
+    private void withTts(Runnable action, String failId) {
+        runOnUiThread(() -> {
+            if (ttsReady && tts != null) { action.run(); return; }
+            ttsWaiters.add(() -> {
+                if (ttsReady && tts != null) action.run();
+                else if (failId != null) done(failId, false, "Text-to-speech engine is not available on this device");
+            });
+            if (ttsStarting) return;
+            ttsStarting = true;
+            tts = new TextToSpeech(getApplicationContext(), status -> runOnUiThread(() -> {
+                ttsStarting = false;
+                ttsReady = (status == TextToSpeech.SUCCESS);
+                if (ttsReady && tts != null) {
+                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override public void onStart(String id) { }
+                        @Override public void onDone(String id) { done(id, true, ""); }
+                        @Override public void onStop(String id, boolean interrupted) { done(id, true, ""); }
+                        @Override @SuppressWarnings("deprecation")
+                        public void onError(String id) { done(id, false, "Speech failed"); }
+                        @Override public void onError(String id, int errorCode) { done(id, false, "Speech failed (" + errorCode + ")"); }
+                        @Override public void onRangeStart(String id, int start, int end, int frame) {
+                            js("window.__inkwellA&&__inkwellA.ttsRange(" + JSONObject.quote(id) + "," + start + "," + end + ")");
+                        }
+                    });
+                }
+                List<Runnable> pending = new ArrayList<>(ttsWaiters);
+                ttsWaiters.clear();
+                for (Runnable r : pending) r.run();
+            }));
+        });
+    }
+
+    private String formatTtsVoices() {
+        JSONArray arr = new JSONArray();
+        try {
+            Voice def = tts.getDefaultVoice();
+            String defName = def != null ? def.getName() : "";
+            Set<Voice> voices = tts.getVoices();
+            if (voices != null && !voices.isEmpty()) {
+                List<Voice> list = new ArrayList<>();
+                for (Voice v : voices) {
+                    if (v == null || v.getLocale() == null) continue;
+                    // Prefer installed offline voices so read aloud works smoothly without network lag.
+                    if (!v.isNetworkConnectionRequired() || v.getName().equals(defName)) list.add(v);
+                }
+                if (list.isEmpty()) list.addAll(voices);
+                list.sort((a, b) -> {
+                    boolean ad = a.getName().equals(defName), bd = b.getName().equals(defName);
+                    if (ad != bd) return ad ? -1 : 1;
+                    return a.getLocale().getDisplayName().compareToIgnoreCase(b.getLocale().getDisplayName());
+                });
+                int limit = Math.min(list.size(), 80);
+                for (int i = 0; i < limit; i++) {
+                    Voice v = list.get(i);
+                    JSONObject o = new JSONObject();
+                    o.put("id", v.getName());
+                    String disp = v.getLocale().getDisplayName();
+                    o.put("name", v.getName().equals(defName) ? disp + " (Default)" : disp + " · " + v.getName());
+                    o.put("lang", v.getLocale().toLanguageTag());
+                    o.put("def", v.getName().equals(defName));
+                    arr.put(o);
+                }
+            }
+            if (arr.length() == 0) {
+                JSONObject o = new JSONObject();
+                o.put("id", "");
+                o.put("name", "Device default");
+                o.put("lang", Locale.getDefault().toLanguageTag());
+                o.put("def", true);
+                arr.put(o);
+            }
+        } catch (Exception ignored) { }
+        return arr.toString();
     }
 
     // ------------------------------------------------------------------ bridge for the page
@@ -608,8 +701,43 @@ public class MainActivity extends Activity {
         public void webEval(String id, String code) {
             runOnUiThread(() -> {
                 if (web == null) { done(id, false, "no web view"); return; }
+                if (web.getVisibility() == View.VISIBLE && code != null
+                        && (code.contains(".insert(") || code.contains(".attachFile("))) {
+                    web.requestFocus();
+                }
                 web.evaluateJavascript(bridge() + "\n;" + code, (v) -> done(id, true, v));
             });
+        }
+
+        @JavascriptInterface
+        public void ttsVoices(String id) {
+            withTts(() -> done(id, true, formatTtsVoices()), id);
+        }
+
+        @JavascriptInterface
+        public void ttsSpeak(String id, String text, String voiceId, float rate) {
+            withTts(() -> {
+                try {
+                    tts.setSpeechRate(Math.max(0.5f, Math.min(2.5f, rate <= 0 ? 1.0f : rate)));
+                    if (voiceId != null && !voiceId.isEmpty()) {
+                        Set<Voice> voices = tts.getVoices();
+                        if (voices != null) {
+                            for (Voice v : voices) {
+                                if (voiceId.equals(v.getName())) { tts.setVoice(v); break; }
+                            }
+                        }
+                    }
+                    int rc = tts.speak(text == null ? "" : text, TextToSpeech.QUEUE_FLUSH, null, id);
+                    if (rc != TextToSpeech.SUCCESS) done(id, false, "Could not start speech");
+                } catch (Exception e) {
+                    done(id, false, String.valueOf(e.getMessage()));
+                }
+            }, id);
+        }
+
+        @JavascriptInterface
+        public void ttsStop() {
+            runOnUiThread(() -> { if (tts != null) try { tts.stop(); } catch (Exception ignored) { } });
         }
     }
 

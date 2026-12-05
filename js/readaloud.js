@@ -95,9 +95,10 @@ function wordAtFraction(s, f) {
 export function initReadAloud(ctx) {
   const { S, $, renderPage, viewer, toast, getSetting, setSetting, D } = ctx;
   const piper = D?.piper || null;
+  const androidTts = D?.tts || null;
   // The desktop app reads with Piper only: the system voices there are espeak-ng, too robotic.
-  // The browser extension keeps the browser's voices (Edge's and Chrome's natural ones).
-  const sys = D?.electron ? null : globalThis.speechSynthesis || null;
+  // The Android app uses native Android TextToSpeech; the browser extension uses speechSynthesis.
+  const sys = D?.electron || androidTts ? null : globalThis.speechSynthesis || null;
   const bar = $("#readbar");
   const btn = $("#btn-read");
   const voiceSel = $("#ra-voice");
@@ -106,12 +107,17 @@ export function initReadAloud(ctx) {
   const playBtn = $("#ra-play");
   const hasHL = typeof Highlight === "function" && globalThis.CSS?.highlights;
 
-  if (!piper && !sys) { btn.hidden = true; $("#sel-read")?.remove(); return { start() {}, stop() {} }; }
+  if (!piper && !sys && !androidTts) {
+    btn.hidden = true;
+    $("#sel-read")?.remove();
+    $("#set-read-piper")?.setAttribute("hidden", "");
+    return { start() {}, stop() {}, toggle() {}, fillSettings() {}, get on() { return false; } };
+  }
 
   const R = {
     on: false, paused: false, gen: 0,
     page: 0, map: null, sents: [], idx: 0, pdf: null,
-    voice: "", rate: 1, piperVoices: [], sysVoices: [],
+    voice: "", rate: 1, piperVoices: [], sysVoices: [], andVoices: [],
   };
 
   // ---------------------------------------------------------------- highlight + scroll
@@ -267,9 +273,35 @@ export function initReadAloud(ctx) {
     });
   }
 
+  async function sayAndroid(s, gen) {
+    const idx = [];
+    let said = "";
+    for (let k = 0; k < s.say.length; k++) if (s.say[k] !== "\u200b") { idx.push(k); said += s.say[k]; }
+    let bounded = false, done = false;
+    const t0 = performance.now();
+    const est = Math.max(0.6, s.say.length / (14 * R.rate));
+    const tick = () => {
+      if (gen !== R.gen || done) return;
+      if (!bounded) markWord(wordAtFraction(s, Math.min(1, (performance.now() - t0) / 1000 / est)));
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    try {
+      await androidTts.speak(said, R.voice.slice(4), R.rate, (start) => {
+        if (gen !== R.gen) return;
+        bounded = true;
+        const at = s.a + (idx[start] ?? s.say.length);
+        markWord(s.words.find((w) => w.a <= at && at < w.b) || null);
+      });
+    } finally {
+      done = true;
+    }
+  }
+
   function hush() {
     if (audio?.src) { const src = audio.src; audio.src = null; try { src.stop(); } catch {} }
     if (sys?.speaking || sys?.pending) sys.cancel();
+    androidTts?.stop();
   }
 
   // ---------------------------------------------------------------- reading loop
@@ -291,7 +323,7 @@ export function initReadAloud(ctx) {
       if (gen !== R.gen) return;
       showSentence(s);
       try {
-        await (R.voice.startsWith("piper:") ? sayPiper(s, gen) : saySys(s, gen));
+        await (R.voice.startsWith("piper:") ? sayPiper(s, gen) : R.voice.startsWith("and:") ? sayAndroid(s, gen) : saySys(s, gen));
       } catch (e) {
         if (gen !== R.gen) return;
         toast("Read aloud stopped: " + (e.message || e), 6000);
@@ -414,6 +446,9 @@ export function initReadAloud(ctx) {
     if (piper) {
       try { const st = await piper.status(); R.piperVoices = st.program ? st.installed.filter((v) => !v.broken) : []; } catch { R.piperVoices = []; }
     }
+    if (androidTts) {
+      try { R.andVoices = (await androidTts.voices()) || []; } catch { R.andVoices = []; }
+    }
     if (sys) {
       let v = sys.getVoices();
       if (!v.length) {
@@ -423,13 +458,20 @@ export function initReadAloud(ctx) {
       // espeak-ng lists each language again with ~100 "+Name" variants (14 000 voices): keep the plain ones.
       R.sysVoices = v.filter((x) => !x.name.includes("+"));
     }
-    const ids = [...R.piperVoices.map((v) => "piper:" + v.id), ...R.sysVoices.map((v) => "sys:" + v.voiceURI)];
+    const ids = [
+      ...R.piperVoices.map((v) => "piper:" + v.id),
+      ...R.andVoices.map((v) => "and:" + v.id),
+      ...R.sysVoices.map((v) => "sys:" + v.voiceURI),
+    ];
     const saved = await getSetting("read.voice", "");
     if (ids.includes(saved)) R.voice = saved;
     else if (!ids.includes(R.voice)) {
+      const bestAnd = R.andVoices.find((v) => v.def) || R.andVoices.find((v) => (v.lang || "").toLowerCase().startsWith(lang.slice(0, 2))) || R.andVoices[0];
       // The page's language first: espeak-ng marks its first voice (Afrikaans) as the default.
       const best = R.sysVoices.find((v) => v.lang.toLowerCase() === lang) || R.sysVoices.find((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2))) || R.sysVoices.find((v) => v.default);
-      R.voice = R.piperVoices.length ? "piper:" + R.piperVoices[0].id : best ? "sys:" + best.voiceURI : ids[0] || "";
+      R.voice = R.piperVoices.length ? "piper:" + R.piperVoices[0].id
+        : bestAnd ? "and:" + bestAnd.id
+        : best ? "sys:" + best.voiceURI : ids[0] || "";
     }
     fillVoices();
   }
@@ -444,6 +486,7 @@ export function initReadAloud(ctx) {
       voiceSel.append(g);
     };
     group("Natural, offline (Piper)", R.piperVoices.map((v) => ["piper:" + v.id, v.label]));
+    group("Android voices", R.andVoices.map((v) => ["and:" + v.id, v.name || v.id || "Device default"]));
     const mine = (v) => (v.lang.toLowerCase().startsWith(lang.slice(0, 2)) ? 0 : 1);
     const sv = [...R.sysVoices].sort((a, b) => mine(a) - mine(b) || a.name.localeCompare(b.name));
     group(D ? "System voices" : "Browser voices", sv.map((v) => ["sys:" + v.voiceURI, `${v.name}${v.lang ? ` (${v.lang})` : ""}`]));

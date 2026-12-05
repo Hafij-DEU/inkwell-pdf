@@ -5,6 +5,8 @@
   if (window.top !== window || window.__inkwell) return;
   const BOXES = [
     "rich-textarea .ql-editor[contenteditable='true']", // Gemini
+    "rich-textarea [contenteditable='true']",            // Gemini (mobile)
+    "div.ql-editor[contenteditable='true']",             // Gemini Quill fallback
     "#prompt-textarea",                                  // ChatGPT
     "div.ProseMirror[contenteditable='true']",           // Claude, Le Chat
     "#userInput",                                        // Copilot
@@ -17,10 +19,18 @@
   const visible = (el) => !!el && el.getClientRects().length > 0;
   const findBox = () => BOXES.flatMap((s) => [...document.querySelectorAll(s)]).find(visible);
 
+  function allFileInputs(root = document, out = []) {
+    for (const el of root.querySelectorAll("input[type=file]")) out.push(el);
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) allFileInputs(el.shadowRoot, out);
+    }
+    return out;
+  }
+
   // Attach a file: file input first, then paste, then drop. Sites differ; any of them may work.
   function attach(file) {
     const dt = () => { const d = new DataTransfer(); d.items.add(file); return d; };
-    const inputs = [...document.querySelectorAll("input[type=file]")].filter((i) => !i.disabled &&
+    const inputs = allFileInputs().filter((i) => !i.disabled &&
       (!i.accept || /pdf|application\/\*|\*\/\*/i.test(i.accept) || i.accept.split(",").some((a) => a.trim() === ".pdf")));
     if (inputs.length) {
       const inp = inputs.find((i) => /pdf/i.test(i.accept)) || inputs[0];
@@ -48,13 +58,53 @@
     const box = findBox();
     if (!box) return false;
     box.focus();
-    if (box.tagName === "TEXTAREA") {
-      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+    if (box.tagName === "TEXTAREA" || box.tagName === "INPUT") {
+      const proto = box.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const set = Object.getOwnPropertyDescriptor(proto, "value").set;
       set.call(box, (box.value ? box.value + "\n\n" : "") + text);
       box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.dispatchEvent(new Event("change", { bubbles: true }));
       return true;
     }
-    return document.execCommand("insertText", false, text);
+    // Place the caret at the end of the editor so execCommand works even when the WebView just gained focus.
+    try {
+      const sel = window.getSelection();
+      if (sel) {
+        const r = document.createRange();
+        r.selectNodeContents(box);
+        r.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+    } catch {}
+    const before = (box.textContent || "").trim();
+    let ok = false;
+    try { ok = document.execCommand("insertText", false, text); } catch {}
+    const after = (box.textContent || "").trim();
+    if (ok && after !== before) return true;
+    // Fallback for mobile WebView contenteditable editors (Quill / ProseMirror) when execCommand is a no-op.
+    try {
+      box.classList?.remove("ql-blank");
+      const lines = String(text).split(/\r?\n/);
+      if (box.classList?.contains("ql-editor") || box.classList?.contains("ProseMirror")) {
+        if (!before) box.textContent = "";
+        for (const line of lines) {
+          const p = document.createElement("p");
+          if (line) p.textContent = line;
+          else p.appendChild(document.createElement("br"));
+          box.appendChild(p);
+        }
+      } else {
+        box.appendChild(document.createTextNode((before ? "\n\n" : "") + text));
+      }
+      const ev = typeof InputEvent === "function"
+        ? new InputEvent("input", { bubbles: true, inputType: "insertText", data: text })
+        : new Event("input", { bubbles: true });
+      box.dispatchEvent(ev);
+      return (box.textContent || "").trim() !== before;
+    } catch {
+      return false;
+    }
   }
 
   // Does the page show the file name outside the prompt box (an attachment chip)?
@@ -68,6 +118,7 @@
   let parts = [];
   Object.defineProperty(window, "__inkwell", {
     value: Object.freeze({
+      ready: () => { try { return !!findBox(); } catch { return false; } },
       insert: (t) => { try { return insert(String(t)); } catch { return false; } },
       // The PDF arrives in base64 pieces (one eval each), then attachFile() builds it.
       part: (b64, first) => { if (first) parts = []; parts.push(b64); return parts.length; },

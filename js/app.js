@@ -3446,9 +3446,13 @@ function showAiPane(name) {
 let RA = null; // read aloud
 function openSettings(section) {
   fillSettings();
-  RA?.fillSettings();
+  RA?.fillSettings?.();
   renderFolders();
-  $("#settings-dlg").showModal();
+  const dlg = $("#settings-dlg");
+  if (!dlg.open) {
+    if (typeof dlg.showModal === "function") dlg.showModal();
+    else dlg.setAttribute("open", "");
+  }
   webPlaced = "";
   placeWeb(); // the chat view would sit on top of the dialog
   if (section === "read") $("#set-read-h")?.scrollIntoView({ block: "start" });
@@ -3576,11 +3580,13 @@ function placeWeb() {
   webPlaced = key;
   D.webPlace(r, visible).catch(() => {});
 }
-/** Wait (up to 10 s) until the site has loaded, then a moment more for its scripts. */
+/** Wait (up to 12 s) until the site has loaded and its prompt box is ready. */
 async function webReady() {
-  for (let t = 0; t < 20; t++) {
-    if ((await D.webEval("document.readyState")) === "complete" && (await D.webEval("!!window.__inkwell"))) {
-      if (t) await new Promise((r) => setTimeout(r, 1500));
+  for (let t = 0; t < 24; t++) {
+    const state = await D.webEval("document.readyState");
+    const ready = state === "complete" && (await D.webEval("!!(window.__inkwell && (window.__inkwell.ready ? window.__inkwell.ready() : true))"));
+    if (ready) {
+      if (t) await new Promise((r) => setTimeout(r, 400));
       return;
     }
     await new Promise((r) => setTimeout(r, 500));
@@ -3676,7 +3682,8 @@ async function sendToWeb(text) {
 
 /** Desktop: hand the PDF to the site in base64 pieces, then attach it. "seen" | "maybe" | "". */
 async function webAttachDesktop(bytes, name, text) {
-  const CH = 768 * 1024;
+  await webReady();
+  const CH = D?.android ? 256 * 1024 : 768 * 1024;
   for (let i = 0; i < bytes.length; i += CH) {
     const sub = bytes.subarray(i, i + CH);
     let bin = "";
@@ -3739,6 +3746,7 @@ async function webSendPage() {
   const texts = await pageTexts();
   const t = (texts[S.cur] || "").replace(/\n\s*\n+/g, "\n").trim();
   if (!t) return toast("This page has no text layer (scanned?). Select text, or use the Chat tab, which can send a page image.", 5000);
+  if (D) await webReady();
   sendToWeb(`From "${S.name}", page ${S.cur + 1}:\n\n${t}\n\n`);
 }
 
@@ -4619,11 +4627,18 @@ function initAndroidUi() {
   collapseBtn.onclick = () => setDockMin(true);
   expandBtn.onclick = () => setDockMin(false);
 
-  // Small clickable AI button -> expands bottom sheet (phone) / floating card (tablet); minimize collapses back to button.
+  // Small clickable AI button -> expands sheet (phone: roomy near-full with half/full toggle) / floating card (tablet).
   aiFab.onclick = () => setAiOpen(true, true);
   $("#ai-close").title = "Minimize AI";
+  const toggleAiHalf = () => {
+    document.body.classList.toggle("m-ai-half");
+    webPlaced = "";
+    placeWeb();
+  };
+  const aiSizeBtn = $("#m-ai-size");
+  if (aiSizeBtn) aiSizeBtn.onclick = toggleAiHalf;
   const handle = $(".m-sheet-handle");
-  if (handle) handle.onclick = () => setAiOpen(false);
+  if (handle) handle.onclick = toggleAiHalf;
 
   // Expandable Find bar
   $("#m-search-btn").onclick = () => {
