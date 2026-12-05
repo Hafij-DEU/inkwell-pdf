@@ -11,16 +11,34 @@ const crypto = require("node:crypto");
 const { spawn, execFile } = require("node:child_process");
 
 const WIN = process.platform === "win32";
-const BIN_URL = WIN ? {
-  x64: "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip",
-} : {
-  x64: "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz",
-  arm64: "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz",
+// Pinned Piper 2023.11.14-2 standalone builds (verified SHA-256 and exact byte sizes).
+const BIN_INFO = {
+  win32: {
+    x64: {
+      url: "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip",
+      sha256: "f3c58906402b24f3a96d92145f58acba6d86c9b5db896d207f78dc80811efcea",
+      bytes: 22477236,
+    },
+  },
+  linux: {
+    x64: {
+      url: "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz",
+      sha256: "a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992",
+      bytes: 26460462,
+    },
+    arm64: {
+      url: "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz",
+      sha256: "fea0fd2d87c54dbc7078d0f878289f404bd4d6eea6e7444a77835d1537ab88eb",
+      bytes: 26004717,
+    },
+  },
 };
+const BIN_URL = WIN ? BIN_INFO.win32 : BIN_INFO.linux;
 const BIN_MB = 26;
 // v1.0.0, not main: newer voices on main use multi-character phonemes that this Piper
 // program (2023.11.14-2, the last standalone build) cannot read ("Phonemes must be one codepoint").
 const VOICE_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/";
+const CATALOG_SHA256 = "7a5513ddc3345a5828f0df04e6784c6cc4823c1f33538498d9718ac1ef93db2b";
 /** Voices known before the full list was fetched: id → [folder under VOICE_BASE, MB, language].
  *  All checked to work with this Piper program (single-character phonemes), 2026-12-01. */
 const STARTER = {
@@ -81,11 +99,89 @@ const OFFER = new Set(Object.keys(STARTER).filter((id) => id !== "en_GB-alba-med
 const ID = /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,120}$/u; // pt_PT-tugão-medium
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function create({ app, net, dialog }) {
+/** Validate a relative archive entry path and optional symlink target against traversal / escape. */
+function isSafeArchiveEntryPath(entryPath) {
+  if (typeof entryPath !== "string" || !entryPath || entryPath.includes("\0")) return false;
+  if (entryPath.startsWith("/") || entryPath.startsWith("\\") || /^[A-Za-z]:/.test(entryPath)) return false;
+  const norm = entryPath.replace(/\\/g, "/");
+  const segs = norm.split("/").filter((s) => s.length > 0);
+  if (!segs.length || segs[0] !== "piper") return false;
+  for (const s of segs) if (s === "..") return false;
+  return true;
+}
+
+/**
+ * Validate verbose `tar -tvf` / `tar -tzvf` listing output before extracting.
+ * Rejects absolute paths, `..`, entries outside `piper/`, hardlinks, device nodes, and escaping symlinks.
+ */
+function validateArchiveListing(listing) {
+  const lines = String(listing || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) throw new Error("Piper archive is empty");
+  for (const line of lines) {
+    const type = line[0];
+    if (!["-", "d", "l"].includes(type)) {
+      throw new Error(`unsafe archive entry type (${type})`);
+    }
+    // Verbose GNU/bsdtar format: "<mode> <owner> <size> <date> <time> <name>[ -> <target>]"
+    // bsdtar (Windows) may print month/day/year or time; match after the 5th or 6th metadata token.
+    const m = /^[-dl][rwxstST-]{9}\s+\S+\s+(?:\S+\s+)?\d+\s+(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?|[A-Z][a-z]{2}\s+\d{1,2}\s+(?:\d{2}:\d{2}|\d{4}))\s+(.+)$/.exec(line);
+    if (!m) throw new Error("could not parse Piper archive entry");
+    let rawName = m[1];
+    let linkTarget = null;
+    if (type === "l") {
+      const arrow = rawName.indexOf(" -> ");
+      if (arrow < 0) throw new Error("malformed symlink in Piper archive");
+      linkTarget = rawName.slice(arrow + 4);
+      rawName = rawName.slice(0, arrow);
+    }
+    if (!isSafeArchiveEntryPath(rawName)) {
+      throw new Error(`unsafe archive path: ${rawName}`);
+    }
+    if (type === "l") {
+      if (!linkTarget || linkTarget.startsWith("/") || linkTarget.startsWith("\\") || /^[A-Za-z]:/.test(linkTarget)) {
+        throw new Error(`unsafe archive symlink target: ${linkTarget}`);
+      }
+      const entryDir = path.posix.dirname(rawName.replace(/\\/g, "/"));
+      const resolved = path.posix.normalize(path.posix.join(entryDir, linkTarget.replace(/\\/g, "/")));
+      if (!resolved.startsWith("piper/") && resolved !== "piper") {
+        throw new Error(`archive symlink escapes target folder: ${rawName} -> ${linkTarget}`);
+      }
+    }
+  }
+  return true;
+}
+
+/** Walk an extracted staging directory and verify no symlink or entry escapes `baseDir`. */
+function verifyExtractedTree(baseDir) {
+  const realBase = fs.realpathSync(baseDir);
+  const stack = [realBase];
+  while (stack.length) {
+    const dir = stack.pop();
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isSymbolicLink()) {
+        const target = fs.readlinkSync(full);
+        if (path.isAbsolute(target)) throw new Error("extracted archive contains absolute symlink");
+        const resolved = path.resolve(dir, target);
+        if (resolved !== realBase && !resolved.startsWith(realBase + path.sep)) {
+          throw new Error("extracted archive symlink escapes target folder");
+        }
+      } else if (ent.isDirectory()) {
+        stack.push(full);
+      } else if (!ent.isFile()) {
+        throw new Error("extracted archive contains non-regular file");
+      }
+    }
+  }
+}
+
+function create({ app, net, dialog, binInfo, catalogSha256, rootDir }) {
   // Linux: ~/.local/share/inkwell-pdf/piper; Windows: %LOCALAPPDATA%\\Inkwell PDF\\piper.
-  const root = WIN
+  const root = rootDir || (WIN
     ? path.join(process.env.LOCALAPPDATA || path.join(app.getPath("home"), "AppData", "Local"), "Inkwell PDF", "piper")
-    : path.join(app.getPath("home"), ".local", "share", "inkwell-pdf", "piper");
+    : path.join(app.getPath("home"), ".local", "share", "inkwell-pdf", "piper"));
+  const binTable = binInfo || BIN_URL;
+  const expectedCatalogSha = catalogSha256 ?? CATALOG_SHA256;
   const bin = path.join(root, "piper", WIN ? "piper.exe" : "piper");
   const voicesDir = path.join(root, "voices");
   const catalogFile = path.join(root, "voices-v1.0.0.json");
@@ -100,7 +196,7 @@ function create({ app, net, dialog }) {
     rm(path.join(root, "piper.zip"));
     let names = [];
     try { names = fs.readdirSync(root); } catch {}
-    for (const n of names) if (n.endsWith(".part")) rm(path.join(root, n));
+    for (const n of names) if (n.endsWith(".part") || n.startsWith(".piper-stage-")) rm(path.join(root, n));
     try { names = fs.readdirSync(voicesDir); } catch { names = []; }
     const models = new Set(names.filter((n) => n.endsWith(".onnx") && !n.startsWith(".")).map((n) => n.slice(0, -5)));
     for (const n of names) {
@@ -119,7 +215,7 @@ function create({ app, net, dialog }) {
       }
     } catch {}
   }
-  setTimeout(tidy, 3000);
+  setTimeout(tidy, 3000).unref?.();
   const voiceFile = (id) => path.join(voicesDir, `${id}.onnx`);
   const outDir = path.join(app.getPath("temp"), `inkwell-piper-${process.pid}`);
   const okId = (id) => typeof id === "string" && ID.test(id);
@@ -131,13 +227,23 @@ function create({ app, net, dialog }) {
     if (full && typeof full === "object") {
       const out = {};
       for (const [id, v] of Object.entries(full)) {
-        const onnx = Object.entries(v.files || {}).find(([p]) => p.endsWith(".onnx"));
+        const entries = Object.entries(v.files || {});
+        const onnx = entries.find(([p]) => p.endsWith(".onnx"));
+        const json = entries.find(([p]) => p.endsWith(".onnx.json"));
         if (!okId(id) || !onnx) continue;
-        out[id] = { dir: onnx[0].slice(0, onnx[0].lastIndexOf("/") + 1), mb: Math.round(onnx[1].size_bytes / 1048576), md5: onnx[1].md5_digest, v };
+        out[id] = {
+          dir: onnx[0].slice(0, onnx[0].lastIndexOf("/") + 1),
+          mb: Math.round(onnx[1].size_bytes / 1048576),
+          md5: String(onnx[1].md5_digest || ""),
+          bytes: Number(onnx[1].size_bytes) || 0,
+          jsonMd5: String(json?.[1]?.md5_digest || ""),
+          jsonBytes: Number(json?.[1]?.size_bytes) || 0,
+          v,
+        };
       }
       return out;
     }
-    return Object.fromEntries(Object.entries(STARTER).map(([id, [dir, mb]]) => [id, { dir, mb, md5: "", v: null }]));
+    return Object.fromEntries(Object.entries(STARTER).map(([id, [dir, mb]]) => [id, { dir, mb, md5: "", bytes: 0, jsonMd5: "", jsonBytes: 0, v: null }]));
   }
 
   /** "English (United States) · Lessac, medium" from a voice's .onnx.json or catalog entry. */
@@ -192,26 +298,31 @@ function create({ app, net, dialog }) {
     let catalogDate = null;
     try { catalogDate = fs.statSync(catalogFile).mtimeMs; } catch {}
     return {
-      arch: Object.hasOwn(BIN_URL, process.arch),
+      arch: Object.hasOwn(binTable, process.arch),
       program: fs.existsSync(bin), programMb: BIN_MB,
       installed: installed.sort((a, b) => a.label.localeCompare(b.label)),
       available, fullList: !!catalogDate, catalogDate,
     };
   }
 
-  /** Download url to file (via a .part file), reporting progress to onProgress(got, total). */
-  async function download(url, file, onProgress) {
+  /** Download url to file (via a .part file), verifying integrity before moving into place. */
+  async function download(url, file, onProgress, verify = {}) {
     const res = await net.fetch(url);
     if (!res.ok) throw new Error(`download failed (${res.status})`);
     const total = Number(res.headers.get("content-length")) || 0;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const part = file + ".part";
     const out = fs.createWriteStream(part);
+    const hSha = crypto.createHash("sha256");
+    const hMd5 = crypto.createHash("md5");
     let got = 0, last = 0;
     try {
       for await (const chunk of res.body) {
-        got += chunk.length;
-        if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        got += buf.length;
+        hSha.update(buf);
+        hMd5.update(buf);
+        if (!out.write(buf)) await new Promise((r) => out.once("drain", r));
         if (Date.now() - last > 200) { last = Date.now(); onProgress(got, total); }
       }
       await new Promise((res2, rej) => out.end((e) => (e ? rej(e) : res2())));
@@ -220,9 +331,16 @@ function create({ app, net, dialog }) {
       try { fs.unlinkSync(part); } catch {}
       throw e;
     }
-    if (total && got !== total) { try { fs.unlinkSync(part); } catch {} throw new Error("download incomplete"); }
+    const sha256 = hSha.digest("hex");
+    const md5 = hMd5.digest("hex");
+    const fail = (msg) => { try { fs.unlinkSync(part); } catch {} throw new Error(msg); };
+    if (total && got !== total) fail("download incomplete");
+    if (verify.bytes && got !== verify.bytes) fail("download size mismatch");
+    if (verify.sha256 && sha256 !== verify.sha256.toLowerCase()) fail("download integrity check failed (SHA-256 mismatch)");
+    if (verify.md5 && md5 !== verify.md5.toLowerCase()) fail("download integrity check failed (MD5 mismatch)");
     fs.renameSync(part, file);
     onProgress(got, total);
+    return { bytes: got, sha256, md5 };
   }
 
   let busy = null;
@@ -232,32 +350,81 @@ function create({ app, net, dialog }) {
     return busy;
   };
 
+  async function ensureCatalog(send) {
+    if (readJson(catalogFile)) return;
+    await download(
+      `${VOICE_BASE}voices.json`,
+      catalogFile,
+      (got, total) => send({ label: "Voice list", got, total }),
+      expectedCatalogSha ? { sha256: expectedCatalogSha } : {},
+    );
+  }
+
   async function ensureProgram(send) {
     if (fs.existsSync(bin)) return;
-    const url = BIN_URL[process.arch];
-    if (!url) throw new Error("Piper has no build for this processor");
+    const spec = binTable[process.arch];
+    if (!spec?.url || !spec?.sha256) throw new Error("Piper has no verified build for this processor");
     const tgz = path.join(root, WIN ? "piper.zip" : "piper.tar.gz");
-    await download(url, tgz, (got, total) => send({ label: "Piper program", got, total }));
-    // Windows 10+ ships bsdtar as tar.exe, which also unpacks zip files.
-    const tar = WIN ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
-    await new Promise((res, rej) => execFile(tar, [WIN ? "-xf" : "-xzf", tgz, "-C", root], (e) => (e ? rej(new Error("could not unpack Piper")) : res())));
-    fs.unlinkSync(tgz);
+    const stage = path.join(root, `.piper-stage-${Date.now()}`);
+    try {
+      await download(
+        spec.url,
+        tgz,
+        (got, total) => send({ label: "Piper program", got, total }),
+        { sha256: spec.sha256, bytes: spec.bytes },
+      );
+      // Windows 10+ ships bsdtar as tar.exe, which also lists and unpacks zip files.
+      const tar = WIN ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
+      const listOut = await new Promise((res, rej) =>
+        execFile(tar, [WIN ? "-tvf" : "-tzvf", tgz], { maxBuffer: 8 << 20 }, (e, out) =>
+          (e ? rej(new Error("could not inspect Piper archive")) : res(String(out)))
+        )
+      );
+      validateArchiveListing(listOut);
+      fs.mkdirSync(stage, { recursive: true });
+      await new Promise((res, rej) =>
+        execFile(tar, [WIN ? "-xf" : "-xzf", tgz, "-C", stage], (e) => (e ? rej(new Error("could not unpack Piper")) : res()))
+      );
+      verifyExtractedTree(stage);
+      const stagedPiper = path.join(stage, "piper");
+      const stagedBin = path.join(stagedPiper, WIN ? "piper.exe" : "piper");
+      if (!fs.existsSync(stagedBin)) throw new Error("Piper program missing after unpacking");
+      const targetPiper = path.join(root, "piper");
+      if (fs.existsSync(targetPiper)) fs.rmSync(targetPiper, { recursive: true, force: true });
+      fs.renameSync(stagedPiper, targetPiper);
+    } finally {
+      try { fs.unlinkSync(tgz); } catch {}
+      try { fs.rmSync(stage, { recursive: true, force: true }); } catch {}
+    }
     if (!fs.existsSync(bin)) throw new Error("Piper program missing after unpacking");
   }
 
   /** Download (or re-download, for an update) a voice from the list; the program too if missing. */
   function install(id, send) {
     if (!okId(id)) throw new Error("bad voice name");
-    const c = catalog()[id];
-    if (!c) throw new Error("voice not in the list");
+    if (!catalog()[id]) throw new Error("voice not in the list");
     return once(async () => {
       await ensureProgram(send);
+      await ensureCatalog(send);
+      const c = catalog()[id];
+      if (!c || !c.md5) throw new Error("voice integrity metadata missing from catalog");
       const name = label(id, c.v);
-      // Into temporary names first: a failed update keeps the old voice.
+      // Into temporary names first: a failed update keeps the old voice intact.
       const tmp = path.join(voicesDir, `.new-${id}`);
+      let modelInfo;
       try {
-        await download(`${VOICE_BASE}${c.dir}${id}.onnx.json`, `${tmp}.onnx.json`, () => {});
-        await download(`${VOICE_BASE}${c.dir}${id}.onnx`, `${tmp}.onnx`, (got, total) => send({ label: name, got, total }));
+        await download(
+          `${VOICE_BASE}${c.dir}${id}.onnx.json`,
+          `${tmp}.onnx.json`,
+          () => {},
+          { md5: c.jsonMd5 || undefined, bytes: c.jsonBytes || undefined },
+        );
+        modelInfo = await download(
+          `${VOICE_BASE}${c.dir}${id}.onnx`,
+          `${tmp}.onnx`,
+          (got, total) => send({ label: name, got, total }),
+          { md5: c.md5, bytes: c.bytes || undefined },
+        );
       } catch (e) {
         for (const f of [`${tmp}.onnx`, `${tmp}.onnx.json`]) { try { fs.unlinkSync(f); } catch {} }
         throw e;
@@ -266,7 +433,8 @@ function create({ app, net, dialog }) {
       fs.renameSync(`${tmp}.onnx`, voiceFile(id));
       fs.renameSync(`${tmp}.onnx.json`, `${voiceFile(id)}.json`);
       try { fs.unlinkSync(`${voiceFile(id)}.md5`); } catch {}
-      if (c.md5) { const st = fs.statSync(voiceFile(id)); fs.writeFileSync(`${voiceFile(id)}.md5`, JSON.stringify({ size: st.size, mtime: st.mtimeMs, md5: c.md5 })); }
+      const st = fs.statSync(voiceFile(id));
+      fs.writeFileSync(`${voiceFile(id)}.md5`, JSON.stringify({ size: st.size, mtime: st.mtimeMs, md5: modelInfo.md5 }));
       busy = null; // done writing: let tidy() clear what the update replaced
       tidy();
       return status();
@@ -276,7 +444,12 @@ function create({ app, net, dialog }) {
   /** Fetch the full, current voice list, then compare the installed voices with it. */
   function checkUpdates(send) {
     return once(async () => {
-      await download(`${VOICE_BASE}voices.json`, catalogFile, (got, total) => send({ label: "Voice list", got, total }));
+      await download(
+        `${VOICE_BASE}voices.json`,
+        catalogFile,
+        (got, total) => send({ label: "Voice list", got, total }),
+        expectedCatalogSha ? { sha256: expectedCatalogSha } : {},
+      );
       send({ label: "Checking installed voices", got: 0, total: 0 });
       return status({ checkUpdates: true });
     });
@@ -388,4 +561,4 @@ function create({ app, net, dialog }) {
   return { status, install, installProgram, checkUpdates, importFiles, remove, removeAll, speak, stop, cleanup };
 }
 
-module.exports = { create };
+module.exports = { create, BIN_INFO, CATALOG_SHA256, validateArchiveListing, verifyExtractedTree };

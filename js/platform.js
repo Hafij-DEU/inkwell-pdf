@@ -11,6 +11,7 @@ export const isExtension = hasChrome;
 const LS_PREFIX = "inkwell:";
 
 export async function getSetting(key, fallback) {
+  if (key === "ai.key" && D?.ai) return "";
   try {
     if (hasChrome) {
       const r = await chrome.storage.local.get(key);
@@ -24,12 +25,31 @@ export async function getSetting(key, fallback) {
 }
 
 export async function setSetting(key, value) {
+  // Desktop stores API keys in main-process OS-backed encrypted storage, never in localStorage.
+  if (key === "ai.key" && D?.ai) return;
   try {
     if (hasChrome) return await chrome.storage.local.set({ [key]: value });
     localStorage.setItem(LS_PREFIX + key, JSON.stringify(value));
   } catch (e) {
     console.warn("setting not saved", key, e);
   }
+}
+
+/** Read any legacy plaintext API key from localStorage during desktop migration. */
+export function readLegacyLocalKey() {
+  try {
+    const raw = localStorage.getItem(LS_PREFIX + "ai.key");
+    if (raw === null) return "";
+    const parsed = JSON.parse(raw);
+    return typeof parsed === "string" ? parsed.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Remove the legacy plaintext API key from localStorage only after encrypted storage succeeds. */
+export function clearLegacyLocalKey() {
+  try { localStorage.removeItem(LS_PREFIX + "ai.key"); } catch {}
 }
 
 // ---------- IndexedDB: notes (ink per PDF) and recent files ----------
@@ -84,6 +104,13 @@ export async function importOld(data) {
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, revive(x)]));
   };
   for (const [k, v] of Object.entries(data.ls || {})) {
+    if (k === LS_PREFIX + "ai.key" && D?.ai) {
+      try {
+        const legacy = JSON.parse(v);
+        if (typeof legacy === "string" && legacy.trim()) await D.ai.setKey(legacy.trim());
+      } catch {}
+      continue;
+    }
     if (k.startsWith(LS_PREFIX) && localStorage.getItem(k) === null) localStorage.setItem(k, v);
   }
   for (const [store, rows] of Object.entries(data.idb || {})) {

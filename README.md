@@ -6,7 +6,7 @@ Xournal++-style PDF annotator for Chrome, Brave and Edge with an AI sidebar (Ope
 The same editor as its own app, no browser needed. Download `inkwell-pdf_<version>_amd64.deb` from the latest release and install it:
 
 ```bash
-sudo apt install ./inkwell-pdf_0.8.8_amd64.deb
+sudo apt install ./inkwell-pdf_0.8.9_amd64.deb
 ```
 
 Windows 10/11: download `inkwell-pdf-<version>-setup.exe` from the latest release and run it (installs for your user; App Hub for Windows can install and update it too). Read aloud downloads the Windows build of Piper.

@@ -4,11 +4,12 @@
 // .xopp files, by absolute path.
 "use strict";
 
-const { app, BrowserWindow, WebContentsView, Menu, dialog, ipcMain, nativeTheme, net, protocol, session, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, session, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFile, execFileSync } = require("node:child_process");
 const { pathToFileURL, fileURLToPath } = require("node:url");
+const security = require("./security.cjs");
 
 const DIST = path.join(__dirname, "..", "dist");
 const ICON = path.join(__dirname, "icon.png");
@@ -70,6 +71,7 @@ const ownArgs = (argv) => argv.slice(app.isPackaged ? 1 : 2);
 // ---- Several PDFs: tabs in one window, or one window each ("tab", "window" or "replace").
 // The choice sits in a small file, as before, so a new launch knows it before any window exists.
 const openModeFile = () => path.join(app.getPath("appData"), "inkwell-pdf", "open-mode");
+const grantedFilesStore = () => path.join(app.getPath("userData"), "granted-files.json");
 function openMode() {
   try {
     const m = fs.readFileSync(openModeFile(), "utf8").trim();
@@ -84,6 +86,13 @@ function openMode() {
 const wins = new Map(); // webContents.id → { win, files, views: Map(id → WebContentsView), cur }
 let lastFocused = null;
 
+function grantWindowFiles(st, paths, persist = true) {
+  if (!st || !Array.isArray(paths) || !paths.length) return [];
+  const added = st.grants.grantMany(paths);
+  if (persist && added.length) security.savePersistedGrants(grantedFilesStore(), added);
+  return added;
+}
+
 function createWindow(files = []) {
   const win = new BrowserWindow({
     width: 1280, height: 860, minWidth: 640, minHeight: 420,
@@ -95,12 +104,18 @@ function createWindow(files = []) {
     },
   });
   const id = win.webContents.id;
-  const st = { win, files, views: new Map(), cur: "web" };
+  const grants = security.createFileGrantStore();
+  grants.grantMany(security.loadPersistedGrants(grantedFilesStore()));
+  const st = { win, files: [], grants, views: new Map(), cur: "web" };
+  st.files = grantWindowFiles(st, files, true);
   wins.set(id, st);
   lastFocused = win;
   win.on("focus", () => { lastFocused = win; });
   win.once("ready-to-show", () => win.show());
   win.on("closed", () => {
+    for (const [k, ac] of aiStreams) {
+      if (k.startsWith(`${id}:`)) { ac.abort(); aiStreams.delete(k); }
+    }
     wins.delete(id);
     if (lastFocused === win) lastFocused = null;
   });
@@ -158,8 +173,25 @@ function chatSession() {
     h["User-Agent"] = FIREFOX_UA;
     cb({ requestHeaders: h });
   });
-  const allowed = new Set(["clipboard-read", "clipboard-sanitized-write", "media", "fullscreen", "notifications"]);
-  webSession.setPermissionRequestHandler((_wc, perm, cb) => cb(allowed.has(perm)));
+  const policy = security.createWebPermissionPolicy({
+    askConsent: async ({ wc, origin, label }) => {
+      const parent = BrowserWindow.fromWebContents(wc) || lastFocused || BrowserWindow.getAllWindows()[0];
+      if (!parent || parent.isDestroyed()) return false;
+      const res = await dialog.showMessageBox(parent, {
+        type: "question",
+        buttons: ["Deny", "Allow for this session"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: "Permission request",
+        message: `${origin} wants to access ${label}.`,
+        detail: "This applies only to the current Inkwell PDF session. Click Deny if you did not expect this request.",
+      });
+      return res.response === 1;
+    },
+  });
+  webSession.setPermissionCheckHandler(policy.checkHandler);
+  webSession.setPermissionRequestHandler(policy.requestHandler);
   return webSession;
 }
 
@@ -175,21 +207,25 @@ function makeView(st, id, url) {
   });
   const wc = view.webContents;
   // window.__inkwell: puts text into the prompt box or attaches the PDF. It never presses Send.
-  wc.on("dom-ready", () => { wc.executeJavaScript(BRIDGE).catch(() => {}); });
-  const guard = (e, u) => {
+  wc.on("dom-ready", () => {
+    if (security.isTrustedAiOrigin(wc.getURL())) wc.executeJavaScript(BRIDGE).catch(() => {});
+  });
+  const guard = (e, u, isMainFrame) => {
     if (u.startsWith("inkwell:")) {
       e.preventDefault();
-      if (/^inkwell:\/\/save/.test(u) && !st.win.isDestroyed()) st.win.webContents.send("web-save");
+      if (/^inkwell:\/\/save/.test(u) && security.isTrustedAiOrigin(wc.getURL()) && !st.win.isDestroyed()) {
+        st.win.webContents.send("web-save");
+      }
       return;
     }
-    if (!/^(https?|about|blob|data):/.test(u)) e.preventDefault();
+    if (!security.isAllowedWebNavUrl(u, isMainFrame)) e.preventDefault();
   };
-  wc.on("will-navigate", guard);
+  wc.on("will-navigate", (e, u) => guard(e, u, true));
   // The sign-in page's own scripts see Firefox too (see chatSession).
   wc.on("did-start-navigation", (d) => {
     if (d.isMainFrame && !d.isSameDocument) wc.setUserAgent(isSignIn(d.url) ? FIREFOX_UA : chromeUA());
   });
-  wc.on("will-frame-navigate", (e) => guard(e, e.url));
+  wc.on("will-frame-navigate", (e) => guard(e, e.url, !!e.isMainFrame));
   // Links that want a new tab open in the normal browser.
   wc.setWindowOpenHandler(({ url: u }) => { openExternal(u); return { action: "deny" }; });
   wc.on("context-menu", (_e, p) => editMenu(wc, p, false));
@@ -199,23 +235,43 @@ function makeView(st, id, url) {
   return view;
 }
 
-const https = (u) => { const x = new URL(u); if (x.protocol !== "https:") throw new Error("only https sites"); return x.href; };
+const https = (u) => {
+  const x = new URL(u);
+  if (x.protocol !== "https:") throw new Error("only https sites");
+  if (!security.isTrustedAiOrigin(x.href)) throw new Error("unsupported web AI site");
+  return x.href;
+};
 
 // ---------------------------------------------------------------- page → app calls
 
-function handle(name, fn) { ipcMain.handle(name, (e, ...a) => fn(e, ...a)); }
+function handle(name, fn) {
+  ipcMain.handle(name, (e, ...a) => {
+    security.verifyIpcSender(e, wins);
+    return fn(e, ...a);
+  });
+}
 
-handle("read_file", (_e, p) => fs.promises.readFile(checked(p)));
-handle("file_size", (_e, p) => { try { return fs.statSync(checked(p)).size; } catch { return null; } });
-handle("write_file", (_e, p, bytes, expect) => {
-  checked(p);
-  const dir = path.dirname(p);
+ipcMain.on("grant_drop", (e, paths) => {
+  try {
+    const st = security.verifyIpcSender(e, wins);
+    grantWindowFiles(st, Array.isArray(paths) ? paths : [], true);
+    e.returnValue = true;
+  } catch {
+    e.returnValue = false;
+  }
+});
+
+handle("read_file", (e, p) => fs.promises.readFile(stOf(e).grants.authorize(p)));
+handle("file_size", (e, p) => { try { return fs.statSync(stOf(e).grants.authorize(p)).size; } catch { return null; } });
+handle("write_file", (e, p, bytes, expect) => {
+  const target = stOf(e).grants.authorize(p);
+  const dir = path.dirname(target);
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`folder not found: ${dir}`);
   if (expect != null) {
-    try { if (fs.statSync(p).size !== Number(expect)) throw new Error("changed on disk"); }
+    try { if (fs.statSync(target).size !== Number(expect)) throw new Error("changed on disk"); }
     catch (err) { if (err.message === "changed on disk") throw err; }
   }
-  writeAtomic(p, Buffer.from(bytes));
+  writeAtomic(target, Buffer.from(bytes));
 });
 handle("startup_files", (e) => stOf(e)?.files || []);
 handle("set_open_mode", (_e, mode) => {
@@ -223,24 +279,35 @@ handle("set_open_mode", (_e, mode) => {
   fs.mkdirSync(path.dirname(openModeFile()), { recursive: true });
   fs.writeFileSync(openModeFile(), mode);
 });
-handle("new_window", (_e, paths) => { createWindow((paths || []).filter(isDocPath)); });
+handle("new_window", (e, paths) => {
+  const st = stOf(e);
+  const allowed = (Array.isArray(paths) ? paths : []).filter((p) => st.grants.isGranted(p));
+  createWindow(allowed);
+});
 handle("open_external", (_e, url) => {
   if (!/^(https?:\/\/|mailto:)/.test(String(url))) throw new Error("only web links");
   return shell.openExternal(url);
 });
 handle("pick_open", async (e) => {
-  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+  const st = stOf(e);
+  const r = await dialog.showOpenDialog(st.win, {
     properties: ["openFile", "multiSelections"], filters: [{ name: "PDF or Xournal++ notes", extensions: ["pdf", "xopp"] }],
   });
-  return r.canceled ? [] : r.filePaths;
+  return r.canceled ? [] : grantWindowFiles(st, r.filePaths, true);
 });
 handle("pick_save", async (e, name, ext, startPath) => {
-  const dir = startPath ? path.dirname(startPath) : app.getPath("documents");
-  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender), {
-    defaultPath: path.join(dir, String(name || "")), filters: [{ name: String(ext).toUpperCase(), extensions: [String(ext)] }],
+  const st = stOf(e);
+  const cleanExt = String(ext || "").toLowerCase();
+  if (cleanExt !== "pdf" && cleanExt !== "xopp") throw new Error("only .pdf and .xopp files");
+  const dir = startPath && st.grants.isGranted(startPath) ? path.dirname(startPath) : app.getPath("documents");
+  const safeName = path.basename(String(name || ""));
+  const r = await dialog.showSaveDialog(st.win, {
+    defaultPath: path.join(dir, safeName), filters: [{ name: cleanExt.toUpperCase(), extensions: [cleanExt] }],
   });
   if (r.canceled || !r.filePath) return null;
-  return new RegExp(`\\.${ext}$`, "i").test(r.filePath) ? r.filePath : `${r.filePath}.${ext}`;
+  const out = new RegExp(`\\.${cleanExt}$`, "i").test(r.filePath) ? r.filePath : `${r.filePath}.${cleanExt}`;
+  grantWindowFiles(st, [out], true);
+  return out;
 });
 
 // Fonts: the installed families (fontconfig) and their files, embedded into saved PDFs.
@@ -303,6 +370,51 @@ handle("piper_remove_all", () => piper.removeAll());
 handle("piper_speak", (_e, id, text, rate) => piper.speak(String(id), String(text), rate));
 handle("piper_stop", () => piper.stop());
 app.on("will-quit", () => piper.cleanup());
+
+// Encrypted AI API credentials and main-process AI requests (raw key never leaves main process).
+const secretStore = security.createSecretStore({
+  safeStorage,
+  filePath: path.join(app.getPath("userData"), "ai-secret.json"),
+});
+const aiClient = security.createMainAiClient({ secretStore, fetchImpl: (...a) => net.fetch(...a) });
+const aiStreams = new Map(); // `${senderId}:${reqId}` -> AbortController
+
+handle("ai_key_status", () => secretStore.status());
+handle("ai_key_set", (_e, key) => secretStore.setKey(typeof key === "string" ? key : ""));
+handle("ai_list_models", (_e, baseUrl, overrideKey) => aiClient.listModels(baseUrl, overrideKey));
+handle("ai_chat_start", async (e, reqId, opts) => {
+  const rid = String(reqId || "");
+  if (!rid || rid.length > 64) throw new Error("bad request id");
+  const key = `${e.sender.id}:${rid}`;
+  const ac = new AbortController();
+  aiStreams.set(key, ac);
+  const send = (payload) => { if (!e.sender.isDestroyed()) e.sender.send("ai-chat-event", { id: rid, ...payload }); };
+  try {
+    await aiClient.streamChat({
+      baseUrl: opts?.baseUrl,
+      model: opts?.model,
+      messages: opts?.messages,
+      temperature: opts?.temperature,
+      signal: ac.signal,
+      onChunk: (data) => send({ type: "chunk", data }),
+    });
+    send({ type: "done" });
+  } catch (err) {
+    if (err?.name === "AbortError" || ac.signal.aborted) {
+      send({ type: "abort" });
+    } else {
+      send({ type: "error", message: err?.message || String(err) });
+      throw err;
+    }
+  } finally {
+    aiStreams.delete(key);
+  }
+});
+handle("ai_chat_abort", (e, reqId) => {
+  const key = `${e.sender.id}:${String(reqId || "")}`;
+  const ac = aiStreams.get(key);
+  if (ac) { ac.abort(); aiStreams.delete(key); }
+});
 
 // The desktop look: GNOME's light/dark and accent, and Harbor Settings' glass
 // (~/.config/harbor/glass-inkwell-pdf, else glass; no key=value lines means glass-global).
@@ -423,7 +535,8 @@ if (!app.requestSingleInstanceLock({ files: myFiles })) {
     if (files.length && openMode() === "tab" && target) {
       if (target.isMinimized()) target.restore();
       target.focus();
-      target.webContents.send("open-paths", files);
+      const granted = grantWindowFiles(wins.get(target.webContents.id), files, true);
+      if (granted.length) target.webContents.send("open-paths", granted);
     } else {
       createWindow(files);
     }
@@ -431,12 +544,16 @@ if (!app.requestSingleInstanceLock({ files: myFiles })) {
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
-    protocol.handle("app", (req) => {
+    const viewerPolicy = security.createViewerPermissionPolicy();
+    session.defaultSession.setPermissionCheckHandler(viewerPolicy.checkHandler);
+    session.defaultSession.setPermissionRequestHandler(viewerPolicy.requestHandler);
+    protocol.handle("app", async (req) => {
       const u = new URL(req.url);
       const rel = path.normalize(decodeURIComponent(u.pathname)).replace(/^([/\\])+/, "");
       const file = path.join(DIST, rel);
       if (u.host !== "inkwell" || !file.startsWith(DIST + path.sep)) return new Response("not found", { status: 404 });
-      return net.fetch(pathToFileURL(file).href);
+      const res = await net.fetch(pathToFileURL(file).href);
+      return security.withDesktopSecurityHeaders(res);
     });
     await loadOldData();
     await importCookies();

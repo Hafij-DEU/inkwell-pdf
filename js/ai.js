@@ -1,10 +1,41 @@
 // OpenRouter (OpenAI-compatible) client + document context building.
 
+import { D } from "./desktop.js";
+
 export const DEFAULTS = {
   baseUrl: "https://openrouter.ai/api/v1",
   model: "google/gemini-2.5-flash",
   budgetChars: 150000,
 };
+
+export function isLoopbackHost(hostname) {
+  if (typeof hostname !== "string" || !hostname) return false;
+  const h = hostname.toLowerCase();
+  if (h === "localhost" || h === "::1" || h === "[::1]") return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!ipv4) return false;
+  const parts = ipv4.slice(1).map(Number);
+  return parts.every((n) => n >= 0 && n <= 255) && parts[0] === 127;
+}
+
+/** Require https:// for remote endpoints; permit http:// only for validated loopback hosts (e.g. Ollama). */
+export function validateBaseUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) throw new Error("API base URL is required.");
+  let u;
+  try { u = new URL(rawUrl.trim()); } catch { throw new Error("Invalid API base URL."); }
+  if (u.username || u.password) throw new Error("API base URL must not include embedded credentials.");
+  if (u.protocol === "https:") {
+    if (!u.hostname) throw new Error("Invalid API base URL.");
+    return u.href.replace(/\/+$/, "");
+  }
+  if (u.protocol === "http:") {
+    if (!isLoopbackHost(u.hostname)) {
+      throw new Error("Remote API endpoints must use https:// (http:// is allowed only for localhost / 127.0.0.1 / [::1]).");
+    }
+    return u.href.replace(/\/+$/, "");
+  }
+  throw new Error("API base URL must use https:// (or http:// on localhost).");
+}
 
 const STOP = new Set(("a an and are as at be by for from has have in is it its of on or that the this to was were will with " +
   "what which who how why when where does do did can could should would about into than then there their they them " +
@@ -179,7 +210,28 @@ async function errorMessage(res) {
  * Returns the full text.
  */
 export async function streamChat({ baseUrl, apiKey, model, messages, signal, onDelta, temperature = 0.3 }) {
-  const url = baseUrl.replace(/\/+$/, "") + "/chat/completions";
+  const cleanBase = validateBaseUrl(baseUrl);
+  let buf = "", text = "", reasoning = false;
+  const consume = (chunk) => {
+    buf += chunk;
+    const r = parseSse(buf);
+    buf = r.rest;
+    for (const ev of r.events) {
+      if (ev.error) throw new Error(ev.error.message || "The model returned an error");
+      const d = ev.choices?.[0]?.delta;
+      if (d?.content) { text += d.content; onDelta?.(text); }
+      else if (d?.reasoning && !text && !reasoning) { reasoning = true; onDelta?.(""); }
+    }
+    return r.done;
+  };
+  if (D?.ai) {
+    await D.ai.streamChatRaw({
+      baseUrl: cleanBase, model, messages, temperature, signal,
+      onChunk: (chunk) => { consume(chunk); },
+    });
+    return text;
+  }
+  const url = cleanBase + "/chat/completions";
   const headers = { "Content-Type": "application/json", "X-Title": "Inkwell PDF" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const res = await fetch(url, {
@@ -191,28 +243,20 @@ export async function streamChat({ baseUrl, apiKey, model, messages, signal, onD
   if (!res.ok) throw new Error(await errorMessage(res));
   const reader = res.body.getReader();
   const dec = new TextDecoder();
-  let buf = "", text = "", reasoning = false;
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    buf += dec.decode(value, { stream: true });
-    const r = parseSse(buf);
-    buf = r.rest;
-    for (const ev of r.events) {
-      if (ev.error) throw new Error(ev.error.message || "The model returned an error");
-      const d = ev.choices?.[0]?.delta;
-      if (d?.content) { text += d.content; onDelta?.(text); }
-      else if (d?.reasoning && !text && !reasoning) { reasoning = true; onDelta?.(""); }
-    }
-    if (r.done) break;
+    if (consume(dec.decode(value, { stream: true }))) break;
   }
   return text;
 }
 
 /** List models from {baseUrl}/models. Works without a key on OpenRouter. */
 export async function listModels(baseUrl, apiKey) {
+  const cleanBase = validateBaseUrl(baseUrl);
+  if (D?.ai) return D.ai.listModels(cleanBase, apiKey || "");
   const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
-  const res = await fetch(baseUrl.replace(/\/+$/, "") + "/models", { headers });
+  const res = await fetch(cleanBase + "/models", { headers });
   if (!res.ok) throw new Error(await errorMessage(res));
   const j = await res.json();
   return (j.data || []).map((m) => ({

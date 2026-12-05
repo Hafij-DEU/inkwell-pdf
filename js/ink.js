@@ -69,10 +69,128 @@ export function drawNote(ctx, it) {
 }
 
 // Decoded images, keyed by data URL. onImageLoad(fn) lets the app redraw when one finishes.
+export const MAX_NOTES_BYTES = 32 * 1024 * 1024;
+export const MAX_IMAGE_DATA_URL_LEN = 16 * 1024 * 1024;
+const MAX_PAGES = 10000;
+const MAX_ITEMS_PER_PAGE = 5000;
+const MAX_TOTAL_ITEMS = 50000;
+const MAX_STROKE_COORDS = 100000;
+const MAX_TEXT_LEN = 100000;
+const MAX_COORD = 50000;
+const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif|bmp);base64,[A-Za-z0-9+/=\s]+$/i;
+
+/** Only embedded raster data URLs (PNG/JPEG/WebP/GIF/BMP) are permitted; no http/https/file/svg. */
+export function isAllowedImageSrc(src) {
+  return typeof src === "string" && src.length > 22 && src.length <= MAX_IMAGE_DATA_URL_LEN && RASTER_DATA_URL_RE.test(src);
+}
+
+const finiteIn = (v, min, max) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+
+function sanitizeColor(c) {
+  if (!Array.isArray(c) || c.length < 3 || c.length > 4) return [0, 0, 0, 1];
+  const nums = c.map((n) => (typeof n === "number" && Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : null));
+  if (nums.some((n) => n === null)) return [0, 0, 0, 1];
+  return nums.length === 3 ? [nums[0], nums[1], nums[2], 1] : nums;
+}
+
+/** Validate and normalize one untrusted ink item (stroke, text, note, or image), or return null. */
+export function sanitizeItem(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const type = raw.type;
+  if (type === "stroke") {
+    if (!Array.isArray(raw.pts) || raw.pts.length < 2 || raw.pts.length > MAX_STROKE_COORDS) return null;
+    const len = raw.pts.length - (raw.pts.length % 2);
+    const pts = new Array(len);
+    for (let i = 0; i < len; i++) {
+      const v = raw.pts[i];
+      if (!finiteIn(v, -MAX_COORD, MAX_COORD)) return null;
+      pts[i] = v;
+    }
+    const width = finiteIn(raw.width, 0.1, 200) ? raw.width : 1.5;
+    let pr = null;
+    if (Array.isArray(raw.pr) && raw.pr.length === len / 2) {
+      pr = new Array(raw.pr.length);
+      for (let i = 0; i < raw.pr.length; i++) {
+        if (!finiteIn(raw.pr[i], 0.1, 200)) { pr = null; break; }
+        pr[i] = raw.pr[i];
+      }
+    }
+    return {
+      type: "stroke",
+      tool: raw.tool === "highlighter" ? "highlighter" : "pen",
+      color: sanitizeColor(raw.color),
+      width,
+      pts,
+      pr,
+    };
+  }
+  if (type === "text") {
+    if (!finiteIn(raw.x, -MAX_COORD, MAX_COORD) || !finiteIn(raw.y, -MAX_COORD, MAX_COORD)) return null;
+    if (typeof raw.text !== "string" || raw.text.length > MAX_TEXT_LEN) return null;
+    const size = finiteIn(raw.size, 4, 400) ? raw.size : 14;
+    const out = {
+      type: "text",
+      text: raw.text,
+      x: raw.x,
+      y: raw.y,
+      size,
+      font: typeof raw.font === "string" ? raw.font.replace(/[\0-\x1f]/g, "").slice(0, 120) || DEFAULT_FONT : DEFAULT_FONT,
+      color: sanitizeColor(raw.color),
+    };
+    if (finiteIn(raw.w, 1, MAX_COORD)) out.w = raw.w;
+    if (raw.bold) out.bold = true;
+    if (raw.italic) out.italic = true;
+    if (raw.underline) out.underline = true;
+    if (raw.strike) out.strike = true;
+    return out;
+  }
+  if (type === "note") {
+    if (!finiteIn(raw.x, -MAX_COORD, MAX_COORD) || !finiteIn(raw.y, -MAX_COORD, MAX_COORD)) return null;
+    const text = typeof raw.text === "string" ? raw.text.slice(0, MAX_TEXT_LEN) : "";
+    const out = { type: "note", x: raw.x, y: raw.y, text, color: sanitizeColor(raw.color) };
+    if (typeof raw.html === "string" && raw.html.length <= MAX_TEXT_LEN) out.html = raw.html;
+    return out;
+  }
+  if (type === "image") {
+    if (!finiteIn(raw.x, -MAX_COORD, MAX_COORD) || !finiteIn(raw.y, -MAX_COORD, MAX_COORD)) return null;
+    if (!finiteIn(raw.w, 1, 20000) || !finiteIn(raw.h, 1, 20000)) return null;
+    if (!isAllowedImageSrc(raw.src)) return null;
+    return { type: "image", src: raw.src, x: raw.x, y: raw.y, w: raw.w, h: raw.h };
+  }
+  return null;
+}
+
+/** Validate an untrusted inkwell-notes.json payload (schema, page indices, item bounds, image sources). */
+export function sanitizeNotesPayload(raw, numPages = null) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (raw.app !== "Inkwell PDF" || !raw.pages || typeof raw.pages !== "object" || Array.isArray(raw.pages)) return null;
+  const pageLimit = typeof numPages === "number" && Number.isInteger(numPages) && numPages > 0 ? Math.min(numPages, MAX_PAGES) : MAX_PAGES;
+  const pages = Object.create(null);
+  let total = 0;
+  for (const [k, list] of Object.entries(raw.pages)) {
+    if (!/^\d+$/.test(k)) continue;
+    const idx = Number(k);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= pageLimit) continue;
+    if (!Array.isArray(list)) continue;
+    const clean = [];
+    for (const item of list) {
+      if (clean.length >= MAX_ITEMS_PER_PAGE || total >= MAX_TOTAL_ITEMS) break;
+      const ok = sanitizeItem(item);
+      if (ok) { clean.push(ok); total++; }
+    }
+    if (clean.length) pages[idx] = clean;
+  }
+  const out = { app: "Inkwell PDF", pages };
+  if (typeof raw.id === "string" && raw.id.length <= 128) out.id = raw.id;
+  if (typeof raw.updated === "number" && Number.isFinite(raw.updated)) out.updated = raw.updated;
+  return out;
+}
+
 const imgCache = new Map();
 let imgListener = null;
 export function onImageLoad(fn) { imgListener = fn; }
 export function imageFor(src) {
+  if (!isAllowedImageSrc(src)) return null;
   let e = imgCache.get(src);
   if (!e) {
     e = { img: new Image(), ready: false };

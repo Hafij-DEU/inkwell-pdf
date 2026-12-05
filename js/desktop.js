@@ -81,7 +81,16 @@ const E = globalThis.inkwellElectron;
 const box = (r) => ({ x: r.x, y: r.y, w: r.width, h: r.height });
 /** Errors from the app without Electron's "Error invoking remote method …" prefix. */
 const clean = (p) => p.catch((e) => { throw new Error(String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, "")); });
-const electronD = E ? {
+const electronD = E ? (() => {
+  const aiHandlers = new Map();
+  let aiReqSeq = 0;
+  if (typeof E.onAiChatEvent === "function") {
+    E.onAiChatEvent((ev) => {
+      const h = aiHandlers.get(ev?.id);
+      if (h) h(ev);
+    });
+  }
+  return {
   electron: true,
   async read(path) { return new Uint8Array(await clean(E.read(path))); },
   write(path, bytes, expectSize = null) {
@@ -128,8 +137,46 @@ const electronD = E ? {
     stop: () => E.piperStop(),
     onProgress: (fn) => E.onPiperProgress(fn),
   },
+  /** Encrypted main-process AI credentials and authenticated provider calls. */
+  ai: typeof E.aiKeyStatus === "function" ? {
+    keyStatus: () => clean(E.aiKeyStatus()),
+    setKey: (key) => clean(E.aiKeySet(key)),
+    listModels: (baseUrl, overrideKey = "") => clean(E.aiListModels(baseUrl, overrideKey)),
+    streamChatRaw({ baseUrl, model, messages, temperature = 0.3, signal, onChunk }) {
+      const id = `ai-${++aiReqSeq}-${Date.now()}`;
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (err) => {
+          if (settled) return;
+          settled = true;
+          aiHandlers.delete(id);
+          signal?.removeEventListener("abort", onAbort);
+          if (err) reject(err); else resolve();
+        };
+        const onAbort = () => {
+          E.aiChatAbort(id).catch(() => {});
+          const e = new Error("Aborted");
+          e.name = "AbortError";
+          finish(e);
+        };
+        if (signal?.aborted) return onAbort();
+        signal?.addEventListener("abort", onAbort, { once: true });
+        aiHandlers.set(id, (ev) => {
+          if (ev.type === "chunk" && ev.data) onChunk?.(ev.data);
+          else if (ev.type === "done") finish(null);
+          else if (ev.type === "abort") { const e = new Error("Aborted"); e.name = "AbortError"; finish(e); }
+          else if (ev.type === "error") finish(new Error(ev.message || "AI request failed"));
+        });
+        clean(E.aiChatStart(id, { baseUrl, model, messages, temperature })).then(
+          () => finish(null),
+          (err) => finish(err),
+        );
+      });
+    },
+  } : null,
   importDone: () => E.importDone(),
-} : null;
+  };
+})() : null;
 
 export const D = electronD || androidD;
 

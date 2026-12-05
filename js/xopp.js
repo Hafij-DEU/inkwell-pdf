@@ -4,7 +4,7 @@
 //   text:   { type:"text", text, x, y, size, font, color:[r,g,b,a], w? } (w = box width; Xournal++ gets the wrapped lines)
 // Coordinates are PDF points with the origin at the page's top-left (pdf.js viewport at scale 1).
 
-import { textLines } from "./ink.js";
+import { textLines, sanitizeItem, MAX_NOTES_BYTES } from "./ink.js";
 
 const NAMED = {
   black: "#000000ff", blue: "#3333ccff", red: "#ff0000ff", green: "#008000ff",
@@ -33,10 +33,26 @@ export function fmt(v) {
 const floats = (s) => (s || "").trim().split(/\s+/).map(Number).filter((n) => Number.isFinite(n));
 
 async function gunzipIfNeeded(bytes) {
+  if (bytes.byteLength > MAX_NOTES_BYTES) throw new Error(".xopp file is too large");
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
     const ds = new DecompressionStream("gzip");
-    const out = new Response(new Blob([bytes]).stream().pipeThrough(ds));
-    return new Uint8Array(await out.arrayBuffer());
+    const reader = new Blob([bytes]).stream().pipeThrough(ds).getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_NOTES_BYTES) {
+        try { await reader.cancel(); } catch {}
+        throw new Error(".xopp file is too large after decompression");
+      }
+      chunks.push(value);
+    }
+    const merged = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
+    return merged;
   }
   return bytes;
 }
@@ -91,7 +107,10 @@ export async function parseXopp(bytes) {
           const l = +el.getAttribute("left") || 0, t = +el.getAttribute("top") || 0;
           const r = +el.getAttribute("right") || l + 100, b = +el.getAttribute("bottom") || t + 100;
           const data = (el.textContent || "").replace(/\s+/g, "");
-          if (data) page.items.push({ type: "image", src: "data:image/png;base64," + data, x: l, y: t, w: r - l, h: b - t });
+          if (data) {
+            const img = sanitizeItem({ type: "image", src: "data:image/png;base64," + data, x: l, y: t, w: r - l, h: b - t });
+            if (img) page.items.push(img);
+          }
         } else if (el.tagName === "text") {
           page.items.push({
             type: "text",

@@ -5,6 +5,22 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 const call = (name, ...a) => ipcRenderer.invoke(name, ...a);
 const on = (ch, fn) => ipcRenderer.on(ch, (_e, v) => fn(v));
 
+// Register genuine OS file drops in the capture phase before page handlers run.
+// Synthetic JS DragEvents have isTrusted === false and synthetic Files have no OS path.
+window.addEventListener("drop", (e) => {
+  if (!e.isTrusted || !e.dataTransfer?.files?.length) return;
+  const paths = [];
+  for (const f of e.dataTransfer.files) {
+    try {
+      const p = webUtils.getPathForFile(f);
+      if (p && /\.(pdf|xopp)$/i.test(p)) paths.push(p);
+    } catch {}
+  }
+  if (paths.length) {
+    try { ipcRenderer.sendSync("grant_drop", paths); } catch {}
+  }
+}, true);
+
 contextBridge.exposeInMainWorld("inkwellElectron", {
   read: (p) => call("read_file", p),
   write: (p, bytes, expect) => call("write_file", p, bytes, expect),
@@ -39,5 +55,11 @@ contextBridge.exposeInMainWorld("inkwellElectron", {
   piperSpeak: (id, text, rate) => call("piper_speak", id, text, rate),
   piperStop: () => call("piper_stop"),
   onPiperProgress: (fn) => on("piper-progress", fn),
+  aiKeyStatus: () => call("ai_key_status"),
+  aiKeySet: (key) => call("ai_key_set", key),
+  aiListModels: (baseUrl, overrideKey) => call("ai_list_models", baseUrl, overrideKey),
+  aiChatStart: (reqId, opts) => call("ai_chat_start", reqId, opts),
+  aiChatAbort: (reqId) => call("ai_chat_abort", reqId),
+  onAiChatEvent: (fn) => on("ai-chat-event", fn),
   importDone: () => call("import_done"),
 });

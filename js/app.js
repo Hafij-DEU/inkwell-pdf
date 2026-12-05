@@ -2,7 +2,7 @@
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import * as P from "./platform.js";
 import { parseXopp, buildXopp, buildXoppXml } from "./xopp.js";
-import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, fontStack, textFont, DEFAULT_FONT, translateItem, geometry, onImageLoad, NOTE_SIZE } from "./ink.js";
+import { drawItem, hitItem, itemBounds, pressureWidth, simplify, rgba, fontStack, textFont, DEFAULT_FONT, translateItem, geometry, onImageLoad, NOTE_SIZE, MAX_NOTES_BYTES, sanitizeItem, sanitizeNotesPayload } from "./ink.js";
 import { sanitizeHtml, htmlToText, textToHtml, noteHtml, untex, untexHtml } from "./richtext.js";
 import { renderMarkdown } from "./md.js";
 import * as AI from "./ai.js";
@@ -713,9 +713,10 @@ async function readFileNotes(pdf) {
     if ((a?.filename || a?.rawFilename) !== NOTES_FILE) continue;
     try {
       const content = a.content || (await pdf.getAttachmentContent?.(id));
-      if (!content) continue;
+      if (!content || content.byteLength > MAX_NOTES_BYTES) continue;
       const j = JSON.parse(new TextDecoder().decode(content));
-      if (j?.app === "Inkwell PDF" && j.pages) return j;
+      const clean = sanitizeNotesPayload(j, pdf.numPages);
+      if (clean) return clean;
     } catch { /* broken attachment: ignore */ }
   }
   return null;
@@ -783,7 +784,20 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
       S.file.dirty = true; // ink only in the browser so far
     }
     if (fileNotes && !S.file.dirty) note = fileNotes;
-    if (note?.pages) for (const [k, v] of Object.entries(note.pages)) if (v?.length) S.items.set(+k, v);
+    if (note?.pages) {
+      for (const [k, v] of Object.entries(note.pages)) {
+        const idx = +k;
+        if (!Number.isInteger(idx) || idx < 0 || idx >= pdf.numPages || !Array.isArray(v)) continue;
+        const clean = [];
+        for (const raw of v) {
+          const it = sanitizeItem(raw);
+          if (!it) continue;
+          if (it.type === "note" && it.html) it.html = sanitizeHtml(it.html);
+          clean.push(it);
+        }
+        if (clean.length) S.items.set(idx, clean);
+      }
+    }
     const prev = await P.idbGet("recent", S.fp).catch(() => null);
     S.xoppHandle = prev?.xoppHandle || null;
     S.xoppIgnore = !!prev?.ignoreXopp;
@@ -3182,7 +3196,7 @@ function highlightRange(range) {
 }
 
 // ---------------------------------------------------------------- AI sidebar
-const AIS = { key: "", model: AI.DEFAULTS.model, baseUrl: AI.DEFAULTS.baseUrl, budget: AI.DEFAULTS.budgetChars, freeOnly: false };
+const AIS = { key: "", hasKey: false, keyStatus: null, model: AI.DEFAULTS.model, baseUrl: AI.DEFAULTS.baseUrl, budget: AI.DEFAULTS.budgetChars, freeOnly: false };
 const chat = { history: [], abort: null, quote: null };
 
 // ---- Side panel: the web page in the browser's current tab stands in for the PDF ----
@@ -3289,7 +3303,28 @@ async function initPanel() {
 }
 
 async function loadAiSettings() {
-  AIS.key = await P.getSetting("ai.key", "");
+  if (D?.ai) {
+    // Migrate any legacy plaintext localStorage key into OS-backed encrypted storage,
+    // removing the plaintext copy only after encrypted storage confirms persistence.
+    const legacy = P.readLegacyLocalKey();
+    if (legacy) {
+      try {
+        const res = await D.ai.setKey(legacy);
+        if (res?.persisted) P.clearLegacyLocalKey();
+      } catch {}
+    }
+    try {
+      AIS.keyStatus = await D.ai.keyStatus();
+      AIS.hasKey = !!AIS.keyStatus?.hasKey;
+    } catch {
+      AIS.keyStatus = null;
+      AIS.hasKey = false;
+    }
+    AIS.key = "";
+  } else {
+    AIS.key = await P.getSetting("ai.key", "");
+    AIS.hasKey = !!AIS.key;
+  }
   AIS.model = await P.getSetting("ai.model", AI.DEFAULTS.model);
   AIS.baseUrl = await P.getSetting("ai.baseUrl", AI.DEFAULTS.baseUrl);
   AIS.budget = await P.getSetting("ai.budget", AI.DEFAULTS.budgetChars);
@@ -3630,8 +3665,40 @@ function setAiOpen(open, focus = false) {
   if (S.fit && S.pdf) setTimeout(() => applyScale(fitScale()), 0);
 }
 
+function renderDesktopKeyStatus() {
+  const note = $("#key-status");
+  const clearRow = $("#key-clear-row");
+  if (!D?.ai) {
+    if (note) note.hidden = true;
+    if (clearRow) clearRow.hidden = true;
+    return;
+  }
+  const st = AIS.keyStatus || { hasKey: AIS.hasKey, protected: false, persisted: false, backend: "unknown" };
+  $("#set-key").value = "";
+  $("#set-key").placeholder = st.hasKey ? "Saved securely — leave blank to keep" : "sk-or-v1-…";
+  if (note) {
+    note.hidden = false;
+    note.classList.toggle("warn", !st.protected);
+    if (st.protected) {
+      note.textContent = st.hasKey
+        ? `API key is saved in OS secure storage (${st.backend}).`
+        : `OS secure storage ready (${st.backend}).`;
+    } else {
+      note.textContent = `OS encrypted storage is unavailable (${st.backend}). A key entered here stays in memory for this session only and is not saved to disk.`;
+    }
+  }
+  if (clearRow) clearRow.hidden = !st.hasKey;
+}
+
 function fillSettings() {
-  $("#set-key").value = AIS.key;
+  if (D?.ai) {
+    renderDesktopKeyStatus();
+    D.ai.keyStatus().then((st) => { AIS.keyStatus = st; AIS.hasKey = !!st.hasKey; renderDesktopKeyStatus(); }).catch(() => {});
+  } else {
+    $("#set-key").value = AIS.key;
+    $("#set-key").placeholder = "sk-or-v1-…";
+    renderDesktopKeyStatus();
+  }
   $("#set-model").value = AIS.model;
   $("#set-base").value = AIS.baseUrl;
   $("#set-budget").value = AIS.budget;
@@ -3644,10 +3711,16 @@ function fillSettings() {
 
 let models = [];
 async function loadModels() {
-  const base = $("#set-base").value.trim() || AI.DEFAULTS.baseUrl;
+  let base;
+  try {
+    base = AI.validateBaseUrl($("#set-base").value.trim() || AI.DEFAULTS.baseUrl);
+  } catch (e) {
+    $("#models-note").textContent = e.message || String(e);
+    return;
+  }
   $("#models-note").textContent = "Loading models…";
   try {
-    if (!base.startsWith("https://openrouter.ai") && !(await P.hasOrigin(base)) && !(await P.requestOrigin(base))) {
+    if (!D?.ai && !base.startsWith("https://openrouter.ai") && !(await P.hasOrigin(base)) && !(await P.requestOrigin(base))) {
       $("#models-note").textContent = "Permission to reach that server was not given.";
       return;
     }
@@ -3671,27 +3744,48 @@ function fillModelList() {
 
 async function saveSettings(e) {
   e.preventDefault();
-  const base = ($("#set-base").value.trim() || AI.DEFAULTS.baseUrl).replace(/\/+$/, "");
-  if (!/^https?:\/\//.test(base)) { $("#models-note").textContent = "The base URL must start with http:// or https://"; return; }
-  if (!base.startsWith("https://openrouter.ai") && !(await P.hasOrigin(base)) && !(await P.requestOrigin(base))) {
+  let base;
+  try {
+    base = AI.validateBaseUrl($("#set-base").value.trim() || AI.DEFAULTS.baseUrl);
+  } catch (err) {
+    $("#models-note").textContent = err.message || String(err);
+    return;
+  }
+  if (!D?.ai && !base.startsWith("https://openrouter.ai") && !(await P.hasOrigin(base)) && !(await P.requestOrigin(base))) {
     $("#models-note").textContent = "Permission to reach that server was not given.";
     return;
   }
-  AIS.key = $("#set-key").value.trim();
+  const typedKey = $("#set-key").value.trim();
+  let keyNote = "";
+  if (D?.ai) {
+    if (typedKey) {
+      const res = await D.ai.setKey(typedKey);
+      AIS.keyStatus = res;
+      AIS.hasKey = !!res.hasKey;
+      if (res.persisted) P.clearLegacyLocalKey();
+      if (res.note) keyNote = res.note;
+    }
+    AIS.key = "";
+  } else {
+    AIS.key = typedKey;
+    AIS.hasKey = !!AIS.key;
+  }
   AIS.model = $("#set-model").value.trim() || AI.DEFAULTS.model;
   AIS.baseUrl = base;
   AIS.budget = Math.max(4000, +$("#set-budget").value || AI.DEFAULTS.budgetChars);
   AIS.freeOnly = $("#set-free").checked;
-  await Promise.all([
-    P.setSetting("ai.key", AIS.key), P.setSetting("ai.model", AIS.model), P.setSetting("ai.baseUrl", AIS.baseUrl),
+  const saves = [
+    P.setSetting("ai.model", AIS.model), P.setSetting("ai.baseUrl", AIS.baseUrl),
     P.setSetting("ai.budget", AIS.budget), P.setSetting("ai.freeOnly", AIS.freeOnly),
-  ]);
+  ];
+  if (!D?.ai) saves.push(P.setSetting("ai.key", AIS.key));
+  await Promise.all(saves);
   $("#ai-model-name").textContent = AIS.model;
   $("#settings-dlg").close();
-  toast("Settings saved");
+  toast(keyNote || "Settings saved", keyNote ? 6000 : 3000);
 }
 
-const needsKey = () => !AIS.key && AIS.baseUrl.startsWith("https://openrouter.ai");
+const needsKey = () => !(D?.ai ? AIS.hasKey : AIS.key) && AIS.baseUrl.startsWith("https://openrouter.ai");
 
 function aiResetChat() {
   chat.abort?.abort();
@@ -4251,6 +4345,17 @@ function wire() {
     $(id).onchange = (e) => { UI[k] = e.target.checked; P.setSetting(`ui.${k}Tab`, UI[k]); applyAiTabs(); };
   }
   $("#set-load-models").onclick = loadModels;
+  if ($("#set-clear-key")) {
+    $("#set-clear-key").onclick = async () => {
+      if (!D?.ai) return;
+      AIS.keyStatus = await D.ai.setKey("");
+      AIS.hasKey = false;
+      AIS.key = "";
+      P.clearLegacyLocalKey();
+      renderDesktopKeyStatus();
+      toast("API key cleared");
+    };
+  }
   $("#set-hl-fade").oninput = (e) => setHlFade(e.target.value);
   $("#folder-add").onclick = allowFolder;
   renderFolders();

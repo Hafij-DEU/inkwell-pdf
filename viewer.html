@@ -431,7 +431,9 @@
       <label>OpenRouter API key
         <input id="set-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…">
       </label>
-      <p class="note">Get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. It is kept in this browser profile only.</p>
+      <p class="note" id="key-status" hidden></p>
+      <div class="row" id="key-clear-row" hidden><button type="button" id="set-clear-key">Clear saved key</button></div>
+      <p class="note">Get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. In the desktop app it is stored in OS secure storage; in the browser it stays in this profile.</p>
       <label>Model
         <input id="set-model" list="model-list" spellcheck="false" placeholder="google/gemini-2.5-flash">
         <datalist id="model-list"></datalist>
@@ -446,7 +448,7 @@
         <label>API base URL
           <input id="set-base" spellcheck="false" placeholder="https://openrouter.ai/api/v1">
         </label>
-        <p class="note">Any OpenAI-compatible server works, e.g. Ollama at http://localhost:11434/v1 (no key).</p>
+        <p class="note">Any OpenAI-compatible server works over https://, or local Ollama over http://localhost:11434/v1 (no key).</p>
         <label>Max document text sent per question (characters)
           <input id="set-budget" type="number" min="4000" step="1000">
         </label>

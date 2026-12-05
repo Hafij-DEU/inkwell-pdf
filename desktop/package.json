@@ -1,7 +1,7 @@
 {
   "name": "inkwell-pdf",
   "productName": "Inkwell PDF",
-  "version": "0.8.8",
+  "version": "0.8.9",
   "description": "Write on PDFs, add comments, ask AI",
   "homepage": "https://github.com/Hafij-DEU/inkwell-pdf",
   "author": { "name": "Hafij-DEU", "email": "hafij-deu@users.noreply.github.com" },
@@ -16,7 +16,7 @@
     "win": "node build-web.mjs && electron-builder --win nsis --x64"
   },
   "devDependencies": {
-    "electron": "45.5.0",
+    "electron": "45.6.1",
     "electron-builder": "26.18.1"
   },
   "build": {
