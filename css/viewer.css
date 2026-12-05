@@ -42,6 +42,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   overflow-x: auto; scrollbar-width: none;
 }
 #toolbar::-webkit-scrollbar { display: none; }
+.toolbar-actions { display: contents; }
+/* Windows display scaling can leave fewer CSS pixels than the screen resolution. */
+body.windows #toolbar { height: auto; min-height: 46px; flex-wrap: wrap; overflow: visible; padding: 5px 8px; row-gap: 4px; }
+body.windows #toolbar [hidden] { display: none; }
+body.windows .toolbar-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
 /* Android app: every button visible, on as many lines as it takes. */
 body.android #toolbar { height: auto; min-height: 46px; flex-wrap: wrap; overflow: visible; padding: 4px 8px; row-gap: 2px; }
 body.android #toolbar .spacer { display: none; }

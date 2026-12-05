@@ -133,6 +133,24 @@ const electronD = E ? {
 
 export const D = electronD || androidD;
 
-export const fileUrl = (path) => "file://" + path.split("/").map(encodeURIComponent).join("/");
-export const urlPath = (url) => decodeURIComponent(new URL(url).pathname);
+/** Absolute local paths: keep the drive colon and UNC host outside encoded segments. */
+export function fileUrl(path) {
+  const windows = /^[A-Za-z]:[/\\]/.test(path) || path.startsWith("\\\\");
+  const p = windows ? path.replace(/\\/g, "/") : path;
+  const encode = (s) => s.split("/").map(encodeURIComponent).join("/");
+  if (/^[A-Za-z]:\//.test(p)) return "file:///" + p.slice(0, 2) + encode(p.slice(2));
+  if (p.startsWith("//")) {
+    const slash = p.indexOf("/", 2);
+    return new URL("file://" + p.slice(2, slash) + encode(p.slice(slash))).href;
+  }
+  return "file://" + encode(p);
+}
+/** Forward slashes work with Windows file APIs too; /C:/ is not an absolute Windows path. */
+export function urlPath(url) {
+  const u = new URL(url);
+  const p = decodeURIComponent(u.pathname);
+  if (u.protocol !== "file:") return p;
+  if (u.hostname) return "//" + u.hostname + p;
+  return /^\/[A-Za-z]:\//.test(p) ? p.slice(1) : p;
+}
 export const baseName = (path) => path.split(/[/\\]/).pop();

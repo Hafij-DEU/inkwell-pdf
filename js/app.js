@@ -100,7 +100,7 @@ function download(bytes, name, type) {
 async function saveBytes(bytes, name, type, ext) {
   if (D) {
     try {
-      const path = await D.pickSave(name, ext, localPath() ? "/" + localPath().join("/") : null);
+      const path = await D.pickSave(name, ext, localFilePath());
       if (!path) return null;
       await D.write(path, bytes instanceof Uint8Array ? bytes : new Uint8Array(await new Response(bytes).arrayBuffer()));
       return baseName(path);
@@ -380,6 +380,7 @@ async function showRecent() {
 // Each tab is a local PDF. Switching tabs reopens that file: ink is saved before leaving
 // (and kept in Inkwell's storage), the page you were on comes back; undo history starts fresh.
 const DESK = !!D && !D.android;
+const WINDOWS = DESK && /Windows/.test(navigator.userAgent);
 // Extension side panel (viewer.html?panel=1): only the AI sidebar, working on the browser's current tab.
 const PANEL = !D && typeof chrome !== "undefined" && !!chrome.scripting && new URLSearchParams(location.search).has("panel");
 const tabs = []; // { url, name, webId, webShown }
@@ -1937,7 +1938,7 @@ function syncTextUi() {
   const a = activeText();
   const show = S.tool === "text" || !!a;
   $("#text-opts").hidden = !show;
-  $("#widths").hidden = show && !(S.tool in S.widthIdx);
+  $("#widths").hidden = (WINDOWS || show) && !(S.tool in S.widthIdx);
   const size = a ? a.item.size : S.textSize;
   if (document.activeElement !== $("#text-size")) $("#text-size").value = +(+size).toFixed(1);
   $$(".tsize").forEach((b) => b.classList.toggle("active", Math.abs(+b.dataset.size - size) < 0.05));
@@ -1948,6 +1949,10 @@ function syncTextUi() {
   const hasColor = S.tool in S.color || !!a || !!activeNote();
   $("#colors").style.visibility = hasColor ? "" : "hidden";
   $(".color-pick").style.visibility = hasColor ? "" : "hidden";
+  if (WINDOWS) {
+    $("#colors").hidden = !hasColor;
+    $(".color-pick").hidden = !hasColor;
+  }
 }
 
 // images
@@ -2034,6 +2039,11 @@ function localPath() {
   try { return decodeURIComponent(new URL(S.url).pathname).split("/").filter(Boolean); } catch { return null; }
 }
 
+/** Native file APIs need the drive or network host as well as the URL pathname. */
+function localFilePath() {
+  return S.url?.startsWith("file://") ? urlPath(S.url) : null;
+}
+
 // ---------------------------------------------------------------- save helper
 // The optional save helper (native messaging host com.hafij.inkwell, native-host/install.sh) writes the
 // PDF back to the path it was opened from, anywhere on disk: no folder list, no browser flag, no prompts.
@@ -2102,13 +2112,13 @@ async function nativeWrite(path, bytes, expectSize) {
   return ok(await nativeCall({ op: "commit", id }, 60000));
 }
 /** A save target written through the helper (never stored in IndexedDB). */
-const nativeHandle = (path) => ({ native: true, path, name: path.split("/").pop() });
+const nativeHandle = (path) => ({ native: true, path, name: baseName(path) });
 
 /** Point saving at the opened file (or the .xopp next to it) through the save helper, if it is installed. */
 async function linkNative(fresh) {
   const parts = localPath();
   if (!parts || !(await nativeAvailable(fresh))) return null;
-  const pdfPath = "/" + parts.join("/");
+  const pdfPath = localFilePath();
   if (isXo()) {
     if (S.xoppHandle && !S.xoppHandle.native) return null; // a .xopp the user picked: keep it
     const name = S.xoppFound?.url ? decodeURIComponent(S.xoppFound.url.split("/").pop()) : parts[parts.length - 1].replace(/\.pdf$/i, "") + ".xopp";
@@ -2395,7 +2405,7 @@ async function saveAs() {
   if (!S.pdf) return;
   if (D) {
     if (S.file.saving) { toast("Still saving, try again in a moment."); return; }
-    const cur = localPath() ? "/" + localPath().join("/") : null;
+    const cur = localFilePath();
     const xo = isXo();
     const path = await D.pickSave(xo ? S.name.replace(/\.pdf$/i, "") + ".xopp" : S.name, xo ? "xopp" : "pdf", cur).catch(() => null);
     if (!path) return;
@@ -4395,9 +4405,10 @@ async function init() {
   UI.search = await P.getSetting("ui.searchTab", true);
   if (D) {
     document.body.classList.add("desktop");
-    if (D.android) {
-      document.body.classList.add("android");
-      // The toolbar wraps onto more lines here; panels below it follow its real height.
+    if (WINDOWS) document.body.classList.add("windows");
+    if (D.android) document.body.classList.add("android");
+    if (D.android || WINDOWS) {
+      // Wrapped toolbars: panels below them follow their real height.
       const tb = $("#toolbar");
       new ResizeObserver(() => document.documentElement.style.setProperty("--tb-h", tb.offsetHeight + "px")).observe(tb);
     }

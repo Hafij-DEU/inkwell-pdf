@@ -8,7 +8,7 @@ const { app, BrowserWindow, WebContentsView, Menu, dialog, ipcMain, nativeTheme,
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFile, execFileSync } = require("node:child_process");
-const { pathToFileURL } = require("node:url");
+const { pathToFileURL, fileURLToPath } = require("node:url");
 
 const DIST = path.join(__dirname, "..", "dist");
 const ICON = path.join(__dirname, "icon.png");
@@ -58,7 +58,7 @@ function argFiles(argv, cwd) {
   const out = [];
   for (let a of argv) {
     if (a.startsWith("-")) continue;
-    if (a.startsWith("file://")) { try { a = decodeURIComponent(new URL(a).pathname); } catch { continue; } }
+    if (a.startsWith("file://")) { try { a = fileURLToPath(a); } catch { continue; } }
     a = path.resolve(cwd || process.cwd(), a);
     try { a = fs.realpathSync(a); } catch {}
     if (isDocPath(a)) out.push(a);
