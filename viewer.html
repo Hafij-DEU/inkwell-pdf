@@ -14,6 +14,7 @@
     <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H8.5a2 2 0 0 0-1.9 1.4L4 19.5V7Z"/><path d="M6.6 11.4A2 2 0 0 1 8.5 10H21a1 1 0 0 1 1 1.3l-2.4 7.3A2 2 0 0 1 17.7 20H4l2.6-8.6Z"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/></symbol>
     <symbol id="i-export" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v6h6M12 18v-6M9 15l3 3 3-3"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/></symbol>
     <symbol id="i-autosave" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
     <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
@@ -50,6 +51,7 @@
     <button class="tb" id="btn-save" title="Save the PDF with your ink (Ctrl+S)" disabled><svg><use href="#i-save"/></svg></button>
     <button class="tb caret" id="btn-more" title="Save as, autosave, export" aria-haspopup="menu" disabled><svg><use href="#i-down"/></svg></button>
     <button class="tb autosave off" id="btn-autosave" title="Autosave" aria-pressed="false" disabled><svg><use href="#i-autosave"/></svg></button>
+    <button class="tb" id="btn-share" title="Share the PDF with your ink" aria-label="Share" aria-haspopup="menu" disabled><svg><use href="#i-share"/></svg></button>
     <button class="file-state" id="file-state" hidden></button>
   </div>
   <div class="sep"></div>
@@ -254,8 +256,20 @@
   <button role="menuitem" data-m="xopp">Save a .xopp copy<kbd>Ctrl+Alt+S</kbd></button>
 </div>
 
+<div id="share-menu" class="menu" role="menu" aria-label="Share" hidden>
+  <div class="menu-label">Share this PDF, with your ink</div>
+  <button role="menuitem" data-share="apps">Share with an app…</button>
+  <button role="menuitem" data-share="email">Email the PDF…</button>
+  <button role="menuitem" data-share="copy">Copy file</button>
+  <button role="menuitem" data-share="folder">Show in folder</button>
+  <button role="menuitem" data-share="link">Copy web link</button>
+  <button role="menuitem" data-share="save">Save a copy…</button>
+  <div class="menu-label" id="share-note" hidden>This browser has no share panel for files. Save a copy, then attach it.</div>
+</div>
+
 <div id="m-more-menu" class="menu android-only" role="menu" hidden>
   <button role="menuitem" data-mm="recent">Recent files…</button>
+  <button role="menuitem" data-mm="share">Share…</button>
   <button role="menuitem" data-mm="save-menu">Save options &amp; export…</button>
   <button role="menuitem" data-mm="thumbs" class="m-phone-only">Page previews</button>
   <hr class="m-phone-only">
@@ -272,6 +286,7 @@
   <hr>
   <button role="menuitem" data-mm="settings" class="m-phone-only">Settings</button>
   <button role="menuitem" data-mm="help">How to use Inkwell</button>
+  <button role="menuitem" data-whatsnew>What's new</button>
 </div>
 
 <div id="m-dock" class="android-only" role="toolbar" aria-label="Annotation tools">
@@ -344,6 +359,10 @@
       <p><kbd>Ctrl</kbd>+<kbd>S</kbd> saves your ink into the PDF; <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> saves a copy. The menu next to Save can keep the ink in a separate .xopp file instead, and the round-arrow button turns autosave on.</p>
     </section>
     <section>
+      <h4>Share</h4>
+      <p>The share button next to Save sends the PDF, with your ink, to another app. In the desktop app you can also copy the file and paste it into a chat, an email or a folder.</p>
+    </section>
+    <section>
       <h4>Ask AI</h4>
       <p><kbd>Ctrl</kbd>+<kbd>J</kbd> opens the sidebar. <b>Web</b> uses an AI site you sign in to once (Gemini, ChatGPT…): <i>Send PDF</i>, <i>Send page</i> or <i>Send selection</i> fill its prompt box, and nothing is sent until you press Send there. <b>Chat</b> and <b>AI search</b> need an API key (Settings).</p>
     </section>
@@ -352,7 +371,13 @@
       <p>Inkwell PDF is made by <b>Md. Hafijur Rahman</b>. Source code, releases and issues: <a href="https://github.com/Hafij-DEU/inkwell-pdf" target="_blank" rel="noopener">github.com/Hafij-DEU/inkwell-pdf</a>.</p>
     </section>
   </div>
-  <div class="intro-foot"><button type="button" class="primary" id="intro-ok">Start</button></div>
+  <div class="intro-foot"><button type="button" data-whatsnew>What's new</button><button type="button" class="primary" id="intro-ok">Start</button></div>
+</dialog>
+
+<dialog id="whatsnew-dlg" aria-labelledby="whatsnew-title">
+  <div class="dlg-head"><h3 id="whatsnew-title">What's new</h3><button type="button" class="tb small" id="whatsnew-close" title="Close (Esc)" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+  <div class="intro-body" id="whatsnew-body"></div>
+  <div class="intro-foot"><button type="button" class="primary" id="whatsnew-ok">OK</button></div>
 </dialog>
 
 <dialog id="settings-dlg" aria-label="Settings">
@@ -491,6 +516,7 @@
       <p class="note warn">Privacy: when you ask, the PDF's text (or the part that fits) is sent to the AI provider you picked.</p>
       </div>
       <div class="row end">
+        <button type="button" class="wn-open" data-whatsnew>What's new</button>
         <button type="button" id="set-cancel">Cancel</button>
         <button type="submit" class="primary">Save</button>
       </div>

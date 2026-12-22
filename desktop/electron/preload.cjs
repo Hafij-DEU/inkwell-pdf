@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld("inkwellElectron", {
   read: (p) => call("read_file", p),
   write: (p, bytes, expect) => call("write_file", p, bytes, expect),
   size: (p) => call("file_size", p),
+  shareFile: (name, bytes, how) => call("share_file", name, bytes, how),
   startupFiles: () => call("startup_files"),
   pickOpen: () => call("pick_open"),
   pickSave: (name, ext, startPath) => call("pick_save", name, ext, startPath),

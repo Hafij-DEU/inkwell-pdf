@@ -51,6 +51,14 @@ const androidD = A ? {
     for (let i = 0; i < u8.length; i += CH) A.writeChunk(id, b64(u8.subarray(i, i + CH)));
     await callAs(id, "writeCommit", path, expectSize == null ? "" : String(expectSize));
   },
+  /** The system share sheet for a PDF. */
+  async share(name, bytes) {
+    const id = "s" + ++seq;
+    A.writeBegin(id);
+    const CH = 3 * 1024 * 1024;
+    for (let i = 0; i < bytes.length; i += CH) A.writeChunk(id, b64(bytes.subarray(i, i + CH)));
+    await callAs(id, "share", name);
+  },
   size(path) {
     const n = A.size(path);
     return Promise.resolve(n >= 0 ? n : null);
@@ -117,6 +125,8 @@ const electronD = E ? (() => {
     return clean(E.write(path, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), expectSize));
   },
   size: (path) => E.size(path),
+  /** how: "email" | "copy" | "folder" */
+  shareFile: (name, bytes, how) => clean(E.shareFile(name, bytes, how)),
   startupFiles: () => E.startupFiles(),
   pickOpen: () => E.pickOpen(),
   pickSave: (name, ext, startPath = null) => E.pickSave(name, ext, startPath),

@@ -4,7 +4,7 @@
 // .xopp files, by absolute path.
 "use strict";
 
-const { app, BrowserWindow, WebContentsView, Menu, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, session, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, ClipboardItem, clipboard, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, session, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFile, execFileSync } = require("node:child_process");
@@ -292,6 +292,8 @@ handle("write_file", (e, p, bytes, expect) => {
   }
   writeAtomic(target, Buffer.from(bytes));
 });
+const shareFile = require("./share.cjs").create({ dir: path.join(app.getPath("userData"), "share"), clipboard, ClipboardItem, shell });
+handle("share_file", (_e, name, bytes, how) => shareFile(name, bytes, how));
 handle("startup_files", (e) => stOf(e)?.files || []);
 handle("set_open_mode", (_e, mode) => {
   if (!["tab", "window", "replace"].includes(mode)) throw new Error("unknown mode");

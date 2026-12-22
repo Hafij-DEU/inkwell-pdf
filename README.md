@@ -6,7 +6,7 @@ Xournal++-style PDF annotator for Chrome, Brave and Edge with an AI sidebar (Ope
 The same editor as its own app, no browser needed. Download `inkwell-pdf_<version>_amd64.deb` from the latest release and install it:
 
 ```bash
-sudo apt install ./inkwell-pdf_0.8.11_amd64.deb
+sudo apt install ./inkwell-pdf_0.8.12_amd64.deb
 ```
 
 Windows 10/11: download `inkwell-pdf-<version>-setup.exe` from the latest release and run it (installs for your user; App Hub for Windows can install and update it too). Read aloud downloads the Windows build of Piper.
@@ -59,6 +59,8 @@ Click the toolbar icon to open the viewer. On a PDF tab, the icon reopens that P
   - Save as… (Ctrl+Shift+S), Import .xopp…, Export flattened PDF (Ctrl+E), Save a .xopp copy (Ctrl+Alt+S).
 - When a PDF is opened from a link or a file:// address, Inkwell looks for `name.xopp` or `name.pdf.xopp` in the same folder, like Xournal++. If the PDF has no ink yet, the .xopp ink loads by itself; otherwise Inkwell asks. PDFs picked with Open can't see their folder: pick the PDF and its .xopp together, or use Import .xopp. Once a PDF has a .xopp (imported or saved), Inkwell checks it again every time the PDF opens and offers its ink when it differs.
   - Remove name.xopp… in the menu deletes that .xopp from disk (after asking), or, for a .xopp found by address, stops Inkwell from using it for that PDF.
+- Share (button next to Save): shares the PDF with your ink. Android opens the system share sheet; the desktop app can email it (Linux), copy the file, show it in its folder or save a copy; the browser opens its share panel where it has one (Chrome on Linux has none: save a copy or copy the web link).
+- What's new (Settings, or How to use Inkwell) lists the last 4 releases. It is made from `CHANGELOG.md` with `node tools/make_changelog.mjs`.
 - Ctrl+Z / Ctrl+Y undo and redo also after saving; the undone state is saved like any other change.
 - Web tab in the AI sidebar: the Gemini or ChatGPT website with your own login (no API key). Send page / Send selection puts the PDF text into the site's prompt box; you press Send. If sign-in fails inside the sidebar, use Open in tab, sign in there, and come back. To allow this, Inkwell removes the "do not show me inside other pages" headers (X-Frame-Options, Content-Security-Policy) from those sites, only when Inkwell's own sidebar loads them.
 - AI sidebar (Ctrl+J): chat with page links ([p. N] jumps to the page), AI search (finds passages and highlights them), Summarize page/document, select text → Ask AI / Explain / Translate / Highlight (yellow, green, blue, pink, orange or any colour). Highlights blend like a real marker, so the text under them stays sharp and black; Settings (gear in the sidebar) → Highlight fade makes the colour paler (remembered). Select highlighted text → Remove highlight, and every highlight/removal has an Undo button. Scanned pages are sent as an image to vision models.

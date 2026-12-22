@@ -2,6 +2,8 @@ package com.hafij.inkwell;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -600,6 +602,22 @@ public class MainActivity extends Activity {
         return arr.toString();
     }
 
+    private void openShareSheet(String id, Uri u, String name) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("application/pdf")
+            .putExtra(Intent.EXTRA_STREAM, u)
+            .putExtra(Intent.EXTRA_SUBJECT, name)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newRawUri(name, u)); // carries the read permission through the share sheet
+        Intent sheet = Intent.createChooser(send, null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[]{getComponentName()});
+        try {
+            startActivity(sheet);
+            done(id, true, "");
+        } catch (ActivityNotFoundException e) {
+            done(id, false, "no app can take the PDF");
+        }
+    }
+
     // ------------------------------------------------------------------ bridge for the page
 
     public class Bridge {
@@ -627,6 +645,24 @@ public class MainActivity extends Activity {
                 Uri u = resolve(path);
                 if (u == null) runOnUiThread(() -> createFor(id, path, bytes));
                 else writeTo(id, u, bytes, expect);
+            });
+        }
+
+        /** Share the bytes sent with writeBegin/writeChunk as a PDF through the system share sheet. */
+        @JavascriptInterface
+        public void share(String id, String name) {
+            ByteArrayOutputStream o;
+            synchronized (writes) { o = writes.remove(id); }
+            if (o == null || o.size() == 0) { done(id, false, "nothing to share"); return; }
+            String n = name == null ? "" : name.replace('/', '_').replace('\0', '_');
+            String file = n.isEmpty() || n.equals(".") || n.equals("..") ? "document.pdf" : n;
+            io.execute(() -> {
+                try {
+                    Uri u = ShareProvider.put(MainActivity.this, file, o.toByteArray());
+                    runOnUiThread(() -> openShareSheet(id, u, file));
+                } catch (Exception e) {
+                    done(id, false, String.valueOf(e.getMessage()));
+                }
             });
         }
 

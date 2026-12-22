@@ -1,0 +1,31 @@
+# Changelog
+
+Newest first. The app's "What's new" is made from this file: run `node tools/make_changelog.mjs` after editing it.
+
+## 0.8.12 - 2026-12-22
+- New: Share button in the toolbar. It shares the PDF together with your ink.
+- New: On Android, Share opens the system share sheet, so you can send the PDF to any app.
+- New: In the desktop app, Share can email the PDF (Linux), copy the file to paste anywhere, show it in its folder or save a copy.
+- New: In the browser, Share opens the browser's share panel where it has one. Otherwise it saves a copy or copies the PDF's web link.
+- New: This "What's new" page, also reachable from Settings and How to use Inkwell.
+- Fixed: On phones and small tablets, the "Save PDF" label pushed the search and More buttons off the screen.
+
+## 0.8.11 - 2026-12-05
+- New: Linux Flatpak bundle.
+- New: Read aloud on Android with the phone's own voices, with sentence and word highlighting.
+- Improved: The Web AI panel on phones opens nearly full height, with a Split/Full switch.
+- Fixed: Settings did not open on some Android phones.
+- Fixed: Ask AI, Explain, Send PDF and Send page on Android.
+
+## 0.8.10 - 2026-12-05
+- New: Separate layouts for Android phones and tablets, with a floating tool dock and AI button.
+- Improved: Smoother pen pressure, eraser-end and side-button support on Android tablets.
+- Fixed: "File access not granted" when opening older recent PDFs in the desktop app.
+- Fixed: A resting palm no longer scrolls the page or cuts off pen strokes.
+- Removed: The extra note text below the Web AI panel.
+
+## 0.8.9 - 2026-12-05
+- New: The desktop app keeps your AI key in the system's encrypted storage.
+- Improved: AI sites must ask before using the camera, microphone or clipboard.
+- Improved: The desktop app only reads and writes PDFs that you opened.
+- Improved: Downloaded read-aloud voices are checked before use.

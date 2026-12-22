@@ -83,6 +83,8 @@ body.android.m-phone #toolbar .pagenav {
 body.android.m-phone #page-num {
   width: 28px; height: 22px; border: 0; background: transparent; padding: 0; font-weight: 600;
 }
+/* The save state floats under the bar: in the bar it pushed search and the More menu off the screen. */
+body.android #file-state { position: fixed; left: 8px; top: calc(var(--tb-h) + 6px); z-index: 21; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
 body.android.m-phone #toolbar .tb { min-width: 36px; height: 36px; padding: 0 6px; }
 body.android.m-phone #thumbs {
   position: fixed; left: 0; top: var(--tb-h); bottom: 0; width: 176px; z-index: 25;
@@ -394,19 +396,32 @@ body.no-ai #ai, body.no-ai #splitter { display: none; }
 #settings-dlg { width: min(520px, calc(100vw - 32px)); max-height: 86vh; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
 .tb.tstyle { min-width: 28px; font: 600 14px/1 system-ui, sans-serif; }
 #settings-dlg::backdrop { background: rgb(0 0 0 / .3); }
-#intro-dlg { width: min(600px, calc(100vw - 32px)); max-height: 86vh; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
-#intro-dlg[open] { display: flex; flex-direction: column; overflow: hidden; }
-#intro-dlg::backdrop { background: rgb(0 0 0 / .3); }
-#intro-dlg .dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 4px; }
-#intro-dlg .dlg-head h3 { margin: 0; font-size: 17px; }
-#intro-dlg .intro-body { overflow-y: auto; padding: 4px 16px 8px; font-size: 13.5px; line-height: 1.5; }
+#intro-dlg, #whatsnew-dlg { width: min(600px, calc(100vw - 32px)); max-height: 86vh; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
+#intro-dlg[open], #whatsnew-dlg[open] { display: flex; flex-direction: column; overflow: hidden; }
+#intro-dlg::backdrop, #whatsnew-dlg::backdrop { background: rgb(0 0 0 / .3); }
+#intro-dlg .dlg-head, #whatsnew-dlg .dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 4px; }
+#intro-dlg .dlg-head h3, #whatsnew-dlg .dlg-head h3 { margin: 0; font-size: 17px; }
+#intro-dlg .intro-body, #whatsnew-dlg .intro-body { overflow-y: auto; padding: 4px 16px 8px; font-size: 13.5px; line-height: 1.5; }
 #intro-dlg section { margin: 10px 0 14px; }
 #intro-dlg h4 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 #intro-dlg p { margin: 4px 0; }
 #intro-dlg ul { margin: 4px 0; padding-left: 18px; }
 #intro-dlg li { margin: 3px 0; }
 #intro-dlg kbd { font: 12px/1 ui-monospace, monospace; padding: 2px 5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; background: var(--bg, transparent); white-space: nowrap; }
-#intro-dlg .intro-foot { display: flex; justify-content: flex-end; padding: 10px 16px 14px; border-top: 1px solid var(--border); }
+#intro-dlg .intro-foot, #whatsnew-dlg .intro-foot { display: flex; justify-content: flex-end; padding: 10px 16px 14px; border-top: 1px solid var(--border); }
+#whatsnew-dlg .intro-foot, #intro-dlg .intro-foot { gap: 8px; }
+.wn-open { margin-right: auto; }
+.wn-card { border: 1px solid var(--border); border-radius: 10px; margin: 8px 0; background: var(--surface-2); }
+.wn-card summary { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px; cursor: pointer; font-size: 14.5px; }
+.wn-card summary::after { content: "▾"; margin-left: auto; color: var(--muted); }
+.wn-card:not([open]) summary::after { content: "▸"; }
+.wn-date { color: var(--muted); font-size: 12.5px; }
+#whatsnew-dlg .wn-card ul { list-style: none; margin: 0; padding: 0 12px 10px; }
+#whatsnew-dlg .wn-card li { display: flex; align-items: baseline; gap: 8px; margin: 7px 0; }
+.wn-text { min-width: 0; }
+.wn-kind { flex: none; width: 66px; text-align: center; font-size: 11px; font-weight: 600; padding: 1px 0; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+.wn-kind.wn-new { color: var(--accent); border-color: currentColor; background: none; }
+.wn-text .wn-new { display: inline-block; font-size: 10px; font-weight: 700; line-height: 1; letter-spacing: .04em; padding: 3px 5px; border-radius: 4px; background: #d3222a; color: #fff; vertical-align: 1px; }
 #settings-dlg .dlg-head { display: flex; align-items: center; justify-content: space-between; }
 #ai-settings h3 { margin: 0; }
 #ai-settings h3 + h3, #ai-settings .note + h3 { margin-top: 6px; }
@@ -501,6 +516,8 @@ details[open] { display: flex; flex-direction: column; gap: 8px; }
 .menu kbd { margin-left: auto; padding-left: 16px; font-family: inherit; font-size: 11px; color: var(--muted); }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 2px; }
 .menu-label { font-size: 11px; color: var(--muted); padding: 6px 10px 2px; }
+#share-menu { max-width: 300px; }
+#share-note { white-space: normal; line-height: 1.4; padding-bottom: 6px; }
 .recent-menu { display: flex; flex-direction: column; max-height: 50vh; overflow-y: auto; }
 .menu button.recent-item { flex-direction: column; align-items: flex-start; gap: 1px; max-width: 380px; }
 .recent-item .recent-name, .recent-item small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -622,7 +639,7 @@ html.glass #thumbs, html.glass #ai {
 html.glass #splitter { background: transparent; }
 html.glass #selbar { color: var(--text); } /* the plain bar is dark with light text; on glass it is light */
 html.glass #selbar .hl-dot.active { border-color: #fff; }
-html.glass .menu, html.glass #selbar, html.glass #readbar, html.glass #settings-dlg, html.glass #intro-dlg {
+html.glass .menu, html.glass #selbar, html.glass #readbar, html.glass #settings-dlg, html.glass #intro-dlg, html.glass #whatsnew-dlg {
   background: var(--g-bar); border: 1px solid var(--g-rim); box-shadow: var(--g-edge), var(--g-shadow);
   backdrop-filter: blur(20px);
 }

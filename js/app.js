@@ -9,6 +9,8 @@ import * as AI from "./ai.js";
 import { D, fileUrl, urlPath, baseName } from "./desktop.js";
 import { initFontPicker } from "./fonts.js";
 import { initReadAloud } from "./readaloud.js";
+import { initShare } from "./share.js";
+import { initWhatsNew } from "./whatsnew.js";
 
 const PDFJS = new URL("../vendor/pdfjs/", import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs";
@@ -499,7 +501,7 @@ function renderTabs() {
 function showWelcome() {
   document.title = "Inkwell PDF";
   $("#welcome").hidden = false;
-  for (const id of ["#btn-save", "#btn-more", "#btn-autosave", "#btn-image", "#btn-addpage", "#page-num", "#find-input"]) $(id).disabled = true;
+  for (const id of ["#btn-save", "#btn-more", "#btn-autosave", "#btn-share", "#btn-image", "#btn-addpage", "#page-num", "#find-input"]) $(id).disabled = true;
   $("#page-num").value = "–";
   $("#page-count").textContent = "/ –";
   showRecent();
@@ -827,7 +829,7 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
   document.title = `${name} – Inkwell PDF`;
   $("#welcome").hidden = true;
   $("#url-prompt").hidden = true;
-  for (const id of ["#btn-save", "#btn-more", "#btn-autosave", "#btn-image", "#btn-addpage", "#page-num", "#find-input"]) $(id).disabled = false;
+  for (const id of ["#btn-save", "#btn-more", "#btn-autosave", "#btn-share", "#btn-image", "#btn-addpage", "#page-num", "#find-input"]) $(id).disabled = false;
   $("#page-count").textContent = `/ ${pdf.numPages}`;
   buildPages();
   buildThumbs();
@@ -2823,6 +2825,14 @@ async function exportPdf() {
   }
 }
 
+/** The PDF as it looks now, ink included, for Share. */
+async function shareBytes() {
+  if (![...S.items.values()].some((l) => l.length)) return { bytes: S.bytes, inkMissing: false };
+  const W = await import("./export.js");
+  if (!(await W.canRewrite(S.bytes))) return { bytes: S.bytes, inkMissing: true };
+  return { bytes: await W.writeAnnotated(S.bytes, S.items, S.vp1.map((v) => v.transform), { id: S.fp }), inkMissing: false };
+}
+
 // ---------------------------------------------------------------- find
 async function pageTexts() {
   if (S.texts) return S.texts;
@@ -4177,11 +4187,16 @@ function isTyping(e) {
   return t.closest?.("input, textarea, select, [contenteditable]");
 }
 
+let share = null;
 function wire() {
   buildColors();
   $("#btn-open").onclick = async () => openEntries(await pickFiles());
   $("#welcome-open").onclick = async () => openEntries(await pickFiles());
   $("#btn-save").onclick = () => saveToFile(true);
+  share = initShare({
+    $, D, windows: WINDOWS, toast, toastAction, build: shareBytes, ready: () => !!S.pdf,
+    name: () => S.name, url: () => S.url, save: (bytes, name) => saveBytes(bytes, name, "application/pdf", "pdf"),
+  });
   $("#btn-image").onclick = () => {
     const inp = $("#image-input");
     inp.value = "";
@@ -4663,6 +4678,7 @@ function initAndroidUi() {
     moreMenu.hidden = true;
     placeWeb();
     if (act === "recent") showOpenMenu(moreBtn);
+    else if (act === "share") share.open();
     else if (act === "save-menu") window._inkwellShowSaveMenu?.(moreBtn);
     else if (act === "thumbs") $("#btn-sidebar").click();
     else if (act === "zoom-out") $("#btn-zoom-out").click();
@@ -4752,6 +4768,7 @@ async function init() {
   if (DESK) { setRestore(await P.getSetting("open.restore", true)); closedList = (await P.getSetting("closed.list", [])) || []; }
   showRecent();
   if (PANEL) initPanel();
+  initWhatsNew({ $, P, auto: !PANEL, onToggle: () => { webPlaced = ""; placeWeb(); } }).catch((e) => console.warn("what's new", e));
   const file = new URLSearchParams(location.search).get("file");
   if (file) openUrl(file);
   else if (D) D.startupFiles().then(async (f) => {
