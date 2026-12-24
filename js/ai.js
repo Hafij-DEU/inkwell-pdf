@@ -126,7 +126,7 @@ export function buildContext(pageTexts, query, currentPage, budget = DEFAULTS.bu
 
 export function systemPrompt(docName, pageCount, ctx, extra = "", webUrl = "") {
   if (webUrl) return [
-    `You are the AI assistant inside "Inkwell PDF". The user is looking at the web page "${docName}" (${webUrl}).`,
+    `You are the AI assistant inside "Reefora PDF". The user is looking at the web page "${docName}" (${webUrl}).`,
     ctx.mode === "full"
       ? "The full visible text of the page follows."
       : "Only the most relevant excerpts of the page follow (it is too long to send in full).",
@@ -141,7 +141,7 @@ export function systemPrompt(docName, pageCount, ctx, extra = "", webUrl = "") {
     "=== END WEB PAGE ===",
   ].join("\n");
   return [
-    `You are the AI assistant inside "Inkwell PDF", a PDF reader. The user has "${docName}" open (${pageCount} pages).`,
+    `You are the AI assistant inside "Reefora PDF", a PDF reader. The user has "${docName}" open (${pageCount} pages).`,
     ctx.mode === "full"
       ? "The full text of the document follows, split by [Page N] markers."
       : "Only the most relevant excerpts of the document follow (it is too long to send in full), split by [Page N] markers.",
@@ -232,7 +232,7 @@ export async function streamChat({ baseUrl, apiKey, model, messages, signal, onD
     return text;
   }
   const url = cleanBase + "/chat/completions";
-  const headers = { "Content-Type": "application/json", "X-Title": "Inkwell PDF" };
+  const headers = { "Content-Type": "application/json", "X-Title": "Reefora PDF" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const res = await fetch(url, {
     method: "POST",

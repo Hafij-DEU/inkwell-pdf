@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Inkwell PDF",
-  "short_name": "Inkwell",
-  "version": "0.8.12",
+  "name": "Reefora PDF",
+  "short_name": "Reefora PDF",
+  "version": "0.9.0",
   "description": "Read, write on and annotate PDFs like Xournal++, with an AI sidebar (OpenRouter) that answers with page links.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1kHxXxM1XQLWebhwSj7xlMajoGVTgVyP1wmGlDj3keg1YE7zX4K5hhQT5VAzqWEkSjs+TxGoyVhlfFZzRlhMKS0fiTmZPQ30tSlqnZdr2lZRltLVcC7ljMlQ2HxqZEMB6yLaxueW+RmfcA73RA1WzO1nGEdTu2hlXZE5F6CnsL+pTKPZ+7jKZowybl2qDUKP795GeXHUWlh6FW70wYKJiuxEJFAAPafMR1ZIM9QUxhvD8X5DWVn+urPyAyzPrPQT0sTr7yWNZBd0HFw7FClMSO5FPHXkEF6doaUGgF6rpmDEuoOi7alrdR0u4VcRhB2iGTO3TOvXjRaBlfX9fB/0xwIDAQAB",
   "minimum_chrome_version": "120",
@@ -13,7 +13,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Open Inkwell PDF",
+    "default_title": "Open Reefora PDF",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png"
@@ -25,7 +25,7 @@
   "commands": {
     "open-ai-panel": {
       "suggested_key": { "default": "Alt+I" },
-      "description": "Open the Inkwell AI sidebar for this page"
+      "description": "Open the Reefora PDF AI sidebar for this page"
     }
   },
   "background": {

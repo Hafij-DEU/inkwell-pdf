@@ -2,6 +2,12 @@
 
 Newest first. The app's "What's new" is made from this file: run `node tools/make_changelog.mjs` after editing it.
 
+## 0.9.0 - 2026-12-24
+- New: The app has a new name: Inkwell PDF is now Reefora PDF.
+- Improved: The icon you know stays, with a small reef detail added.
+- Improved: It is still the same app. Your settings, recent PDFs and ink stay as they are, and PDFs you saved before open as usual.
+- Improved: In the Linux desktop app, searching the app menu for "Inkwell" still finds it.
+
 ## 0.8.12 - 2026-12-22
 - New: Share button in the toolbar. It shares the PDF together with your ink.
 - New: On Android, Share opens the system share sheet, so you can send the PDF to any app.

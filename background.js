@@ -66,24 +66,24 @@ chrome.runtime.onInstalled.addListener(async () => {
   setFrameRules().catch((e) => console.warn("frame rules", e));
   chrome.contextMenus.create({
     id: "auto-open",
-    title: "Open PDFs in Inkwell automatically",
+    title: "Open PDFs in Reefora PDF automatically",
     type: "checkbox",
     checked: await autoOpen(),
     contexts: ["action"],
   });
   chrome.sidePanel?.setOptions({ path: PANEL, enabled: true }).catch(() => {});
-  chrome.contextMenus.create({ id: "ai-panel", title: "Open Inkwell AI sidebar", contexts: ["action"] });
-  chrome.contextMenus.create({ id: "ai-page", title: "Ask Inkwell AI about this page", contexts: ["page"], documentUrlPatterns: WEB_PAGES });
-  chrome.contextMenus.create({ id: "ai-sel", title: "Send to Inkwell AI", contexts: ["selection"], documentUrlPatterns: WEB_PAGES });
+  chrome.contextMenus.create({ id: "ai-panel", title: "Open Reefora PDF AI sidebar", contexts: ["action"] });
+  chrome.contextMenus.create({ id: "ai-page", title: "Ask Reefora PDF AI about this page", contexts: ["page"], documentUrlPatterns: WEB_PAGES });
+  chrome.contextMenus.create({ id: "ai-sel", title: "Send to Reefora PDF AI", contexts: ["selection"], documentUrlPatterns: WEB_PAGES });
   chrome.contextMenus.create({
     id: "open-link",
-    title: "Open PDF in Inkwell",
+    title: "Open PDF in Reefora PDF",
     contexts: ["link"],
     targetUrlPatterns: ["*://*/*.pdf", "*://*/*.PDF", "file:///*.pdf", "file:///*.PDF"],
   });
   chrome.contextMenus.create({
     id: "open-page",
-    title: "Open this PDF in Inkwell",
+    title: "Open this PDF in Reefora PDF",
     contexts: ["page"],
     documentUrlPatterns: ["*://*/*.pdf*", "*://*/*.PDF*", "file:///*.pdf", "file:///*.PDF"],
   });

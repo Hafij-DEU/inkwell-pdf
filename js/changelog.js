@@ -1,6 +1,28 @@
 // Made from CHANGELOG.md by tools/make_changelog.mjs. Do not edit.
 export const RELEASES = [
   {
+    "version": "0.9.0",
+    "date": "2026-12-24",
+    "changes": [
+      {
+        "type": "New",
+        "text": "The app has a new name: Inkwell PDF is now Reefora PDF."
+      },
+      {
+        "type": "Improved",
+        "text": "The icon you know stays, with a small reef detail added."
+      },
+      {
+        "type": "Improved",
+        "text": "It is still the same app. Your settings, recent PDFs and ink stay as they are, and PDFs you saved before open as usual."
+      },
+      {
+        "type": "Improved",
+        "text": "In the Linux desktop app, searching the app menu for \"Inkwell\" still finds it."
+      }
+    ]
+  },
+  {
     "version": "0.8.12",
     "date": "2026-12-22",
     "changes": [
@@ -79,28 +101,6 @@ export const RELEASES = [
       {
         "type": "Removed",
         "text": "The extra note text below the Web AI panel."
-      }
-    ]
-  },
-  {
-    "version": "0.8.9",
-    "date": "2026-12-05",
-    "changes": [
-      {
-        "type": "New",
-        "text": "The desktop app keeps your AI key in the system's encrypted storage."
-      },
-      {
-        "type": "Improved",
-        "text": "AI sites must ask before using the camera, microphone or clipboard."
-      },
-      {
-        "type": "Improved",
-        "text": "The desktop app only reads and writes PDFs that you opened."
-      },
-      {
-        "type": "Improved",
-        "text": "Downloaded read-aloud voices are checked before use."
       }
     ]
   }

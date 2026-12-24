@@ -133,7 +133,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 /** pages: [{width,height,pdfPage,items}] */
 export function buildXoppXml(pdfName, pages) {
-  const o = ['<?xml version="1.0" standalone="no"?>', '<xournal creator="Inkwell PDF" fileversion="4">',
+  const o = ['<?xml version="1.0" standalone="no"?>', '<xournal creator="Reefora PDF" fileversion="4">',
     "<title>Xournal++ document - see https://xournalpp.github.io/</title>"];
   let first = true;
   for (const pg of pages) {

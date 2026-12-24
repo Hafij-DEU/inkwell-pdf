@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The main colour of the icon, behind its foreground layer. -->
+    <color name="ic_launcher_background">#355CCF</color>
+</resources>

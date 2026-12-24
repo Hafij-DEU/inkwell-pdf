@@ -96,7 +96,7 @@ function grantWindowFiles(st, paths, persist = true) {
 function createWindow(files = []) {
   const win = new BrowserWindow({
     width: 1280, height: 860, minWidth: 640, minHeight: 420,
-    title: "Inkwell PDF", icon: ICON, show: false,
+    title: "Reefora PDF", icon: ICON, show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#1f2024" : "#f4f4f6",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -185,7 +185,7 @@ function chatSession() {
         noLink: true,
         title: "Permission request",
         message: `${origin} wants to access ${label}.`,
-        detail: "This applies only to the current Inkwell PDF session. Click Deny if you did not expect this request.",
+        detail: "This applies only to the current Reefora PDF session. Click Deny if you did not expect this request.",
       });
       return res.response === 1;
     },
@@ -274,7 +274,7 @@ handle("request_file_grant", async (e, p) => {
     cancelId: 0,
     noLink: true,
     title: "Open file",
-    message: `Allow Inkwell PDF to open "${path.basename(c.path)}"?`,
+    message: `Allow Reefora PDF to open "${path.basename(c.path)}"?`,
     detail: c.path,
   });
   if (r.response !== 1) return false;

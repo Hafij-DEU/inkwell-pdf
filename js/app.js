@@ -236,13 +236,13 @@ function showPrompt(msg, label, onClick) {
 async function openUrl(url) {
   try {
     if (url.startsWith("file:") && !(await P.fileSchemeAllowed())) {
-      showPrompt("To open local files from the address bar, turn on “Allow access to file URLs” for Inkwell PDF on the extensions page. Or use Open.", "Open extensions page", () => {
+      showPrompt("To open local files from the address bar, turn on “Allow access to file URLs” for Reefora PDF on the extensions page. Or use Open.", "Open extensions page", () => {
         chrome.tabs.create({ url: P.extensionsPageUrl() });
       });
       return;
     }
     if (!(await P.hasOrigin(url))) {
-      showPrompt(`Inkwell needs your permission once to read PDFs from web sites (now: ${new URL(url).host}).`, "Allow and open", async () => {
+      showPrompt(`Reefora PDF needs your permission once to read PDFs from web sites (now: ${new URL(url).host}).`, "Allow and open", async () => {
         if ((await P.requestAllSites()) || (await P.requestOrigin(url))) openUrl(url);
         else toast("Permission not given.");
       });
@@ -331,7 +331,7 @@ function offerXopp(x, fname, where) {
 async function removeXopp() {
   const f = S.xoppFound || (S.xoppHandle && { name: S.xoppHandle.name, handle: S.xoppHandle });
   if (!f) return;
-  const keep = isXo() ? "Your ink stays in Inkwell (in this browser)." : "Your ink stays in Inkwell and in the PDF if you saved it there.";
+  const keep = isXo() ? "Your ink stays in Reefora PDF (in this browser)." : "Your ink stays in Reefora PDF and in the PDF if you saved it there.";
   if (f.handle?.remove) {
     if (!confirm(`Delete ${f.name} from disk?\n\n${keep} This cannot be undone.`)) return;
     try {
@@ -343,9 +343,9 @@ async function removeXopp() {
       toast("Could not delete: " + (e.message || e), 6000);
     }
   } else {
-    if (!confirm(`Stop using ${f.name} for this PDF?\n\nThe browser can't delete a file it found by address, so delete it in your file manager if you want it gone. Inkwell will not load or offer it again for this PDF.`)) return;
+    if (!confirm(`Stop using ${f.name} for this PDF?\n\nThe browser can't delete a file it found by address, so delete it in your file manager if you want it gone. Reefora PDF will not load or offer it again for this PDF.`)) return;
     forgetXopp(true);
-    toast(`Inkwell will ignore ${f.name} for this PDF.`);
+    toast(`Reefora PDF will ignore ${f.name} for this PDF.`);
   }
 }
 
@@ -499,7 +499,7 @@ function renderTabs() {
 
 /** No document open: the start screen again. */
 function showWelcome() {
-  document.title = "Inkwell PDF";
+  document.title = "Reefora PDF";
   $("#welcome").hidden = false;
   for (const id of ["#btn-save", "#btn-more", "#btn-autosave", "#btn-share", "#btn-image", "#btn-addpage", "#page-num", "#find-input"]) $(id).disabled = true;
   $("#page-num").value = "–";
@@ -826,7 +826,7 @@ async function loadPdf(bytes, name, { handle = null, url = null } = {}) {
     await P.idbPut("recent", S.fp, S.recent);
   } catch (e) { console.warn("storage", e); }
 
-  document.title = `${name} – Inkwell PDF`;
+  document.title = `${name} – Reefora PDF`;
   $("#welcome").hidden = true;
   $("#url-prompt").hidden = true;
   for (const id of ["#btn-save", "#btn-more", "#btn-autosave", "#btn-share", "#btn-image", "#btn-addpage", "#page-num", "#find-input"]) $(id).disabled = false;
@@ -2207,14 +2207,14 @@ async function nativeWrite(path, bytes, expectSize) {
   if (D) {
     try { await D.write(path, bytes, expectSize ?? null); return { ok: true }; }
     catch (e) {
-      if (String(e).includes("changed on disk")) throw new Error(`${baseName(path)} was changed by another program since Inkwell opened it. Reopen it, then save (your ink is kept).`);
+      if (String(e).includes("changed on disk")) throw new Error(`${baseName(path)} was changed by another program since Reefora PDF opened it. Reopen it, then save (your ink is kept).`);
       throw new Error(String(e?.message || e));
     }
   }
   const id = "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const ok = (r) => {
     if (r.ok) return r;
-    if (r.error === "changed on disk") throw new Error(`${path.split("/").pop()} was changed by another program since Inkwell opened it. Reopen it, then save (your ink is kept in the browser).`);
+    if (r.error === "changed on disk") throw new Error(`${path.split("/").pop()} was changed by another program since Reefora PDF opened it. Reopen it, then save (your ink is kept in the browser).`);
     throw new Error("Save helper: " + r.error);
   };
   ok(await nativeCall({ op: "begin", id, path, size: bytes.length, expectSize: expectSize ?? null }));
@@ -2302,7 +2302,7 @@ async function allowFolder() {
   return finishAllow(dir);
 }
 async function finishAllow(dir) {
-  if (!S.pdf || !localPath()) { toast(`Inkwell can now save PDFs inside “${dir.name}”.`); return true; }
+  if (!S.pdf || !localPath()) { toast(`Reefora PDF can now save PDFs inside “${dir.name}”.`); return true; }
   if (!(await linkOriginal(true))) {
     toast(`${S.name} is not inside “${dir.name}”. Pick the folder that holds it (or a folder above it). The browser does not allow your whole Home folder: pick Documents, Downloads, Desktop or a drive.`, 9000);
     return false;
@@ -2320,8 +2320,8 @@ function noFileAccess() {
   setFileState("ask");
   const brave = !!navigator.brave;
   const msg = brave
-    ? `Brave has file saving turned off, so Inkwell can't replace ${S.name}. Install the Inkwell save helper (native-host/install.sh) — or open ${FSA_FLAG}, set it to Enabled and relaunch Brave. Your ink is kept in the browser meanwhile.`
-    : `This browser can't write files, so Inkwell can't replace ${S.name}. Your ink is kept in the browser; use Export or Save as for a copy.`;
+    ? `Brave has file saving turned off, so Reefora PDF can't replace ${S.name}. Install the Reefora PDF save helper (native-host/install.sh) — or open ${FSA_FLAG}, set it to Enabled and relaunch Brave. Your ink is kept in the browser meanwhile.`
+    : `This browser can't write files, so Reefora PDF can't replace ${S.name}. Your ink is kept in the browser; use Export or Save as for a copy.`;
   if (brave) toastAction(msg, "Open setting", openFsaFlag, 25000);
   else toast(msg, 9000);
 }
@@ -2333,7 +2333,7 @@ async function openFsaFlag() {
 
 function offerFolder() {
   setFileState("ask");
-  toastAction(`To save into ${S.name} itself (replace it), allow Inkwell to write in its folder once. Ctrl+Shift+S saves a copy instead.`, "Allow folder…", allowFolder, 20000);
+  toastAction(`To save into ${S.name} itself (replace it), allow Reefora PDF to write in its folder once. Ctrl+Shift+S saves a copy instead.`, "Allow folder…", allowFolder, 20000);
 }
 
 async function renderFolders() {
@@ -2447,13 +2447,13 @@ function setFileState(state, msg = "") {
     b.onclick = () => saveToFile(true);
   } else if (state === "infile") {
     b.textContent = isXo() ? "Ink from .xopp" : "Ink from file";
-    b.title = isXo() ? "Ink was loaded from a .xopp file. Changes are kept in the browser until you save (Ctrl+S)." : "This PDF has ink saved by Inkwell. Changes are kept in the browser until you click Save to PDF.";
+    b.title = isXo() ? "Ink was loaded from a .xopp file. Changes are kept in the browser until you save (Ctrl+S)." : "This PDF has ink saved by Reefora PDF. Changes are kept in the browser until you click Save to PDF.";
     b.onclick = () => saveToFile(true);
   } else if (state === "saving") {
     b.textContent = "Saving…";
   } else if (state === "blocked") {
     b.textContent = "Ink kept in browser";
-    b.title = "This PDF is encrypted, so Inkwell can't write into it. Your ink is kept in the browser; use Export for a copy.";
+    b.title = "This PDF is encrypted, so Reefora PDF can't write into it. Your ink is kept in the browser; use Export for a copy.";
   } else if (state === "error") {
     b.classList.add("error");
     b.textContent = "Save failed — retry";
@@ -2502,7 +2502,7 @@ async function pickSaveHandle() {
     const h = await showSaveFilePicker({ suggestedName: S.name, startIn: (!S.handle?.native && S.handle) || "documents", types: [{ description: "PDF", accept: { "application/pdf": [".pdf"] } }] });
     S.handle = h;
     S.name = h.name;
-    document.title = `${S.name} – Inkwell PDF`;
+    document.title = `${S.name} – Reefora PDF`;
     S.file.mode = "on";
     P.idbPut("recent", S.fp, { fp: S.fp, name: S.name, opened: Date.now(), pages: S.pdf.numPages, handle: h, url: null, pos: S.recent?.pos || null }).catch(() => {});
     return true;
@@ -2526,7 +2526,7 @@ async function saveAs() {
       S.name = baseName(path);
       S.url = fileUrl(path);
       S.diskSize = null; // a new file (or one the user chose to replace)
-      document.title = `${S.name} – Inkwell PDF`;
+      document.title = `${S.name} – Reefora PDF`;
       P.idbPut("recent", S.fp, { ...(S.recent || {}), fp: S.fp, name: S.name, opened: Date.now(), pages: S.pdf.numPages, handle: null, url: S.url }).catch(() => {});
     }
     S.file.mode = "on";
@@ -2560,7 +2560,7 @@ async function saveToFile(userAction, quiet = false) {
     } else if (!h && S.file.denied) {
       // The folder is allowed, but the browser wants a fresh OK this session and it was not given.
       setFileState("ask");
-      if (!quiet) toast(`Inkwell may save into ${S.name}, but the browser asks again after a restart. Press Ctrl+S (or Save to PDF) and choose Allow — pick "Allow on every visit" if it is offered.`, 9000);
+      if (!quiet) toast(`Reefora PDF may save into ${S.name}, but the browser asks again after a restart. Press Ctrl+S (or Save to PDF) and choose Allow — pick "Allow on every visit" if it is offered.`, 9000);
       return;
     } else if (!h && localPath() && window.showDirectoryPicker) {
       offerFolder();   // Save means replace the file on disk, never a surprise copy
@@ -3340,7 +3340,7 @@ async function readTab(tabId = 0) {
     return { ...WP, sel: (p.sel || "").trim() };
   } catch (e) {
     console.warn("read tab", e);
-    toastAction("Inkwell cannot read this tab. Browser pages (settings, extension store, PDFs in Inkwell) stay closed; for other sites, allow access.", "Allow on all sites", async () => {
+    toastAction("Reefora PDF cannot read this tab. Browser pages (settings, extension store, PDFs in Reefora PDF) stay closed; for other sites, allow access.", "Allow on all sites", async () => {
       if (await P.requestAllSites()) toast("Allowed. Try again.");
     }, 9000);
     return null;
@@ -3909,7 +3909,7 @@ function aiResetChat() {
   const hello = document.createElement("div");
   hello.className = "msg hello";
   hello.innerHTML = PANEL && !S.pdf
-    ? "Ask anything about the web page in this tab. Inkwell reads the tab only when you ask or press <b>Send page</b>. Right-click selected text › <b>Send to Inkwell AI</b> to ask about a passage."
+    ? "Ask anything about the web page in this tab. Reefora PDF reads the tab only when you ask or press <b>Send page</b>. Right-click selected text › <b>Send to Reefora PDF AI</b> to ask about a passage."
     : S.pdf
     ? "Ask anything about this PDF. Answers link to pages like <b>p. 3</b> — click one to jump there. Select text with the <b>Select</b> tool to ask about a passage."
     : "Open a PDF, then ask questions about it here.";
@@ -4707,7 +4707,7 @@ function initAndroidUi() {
 async function init() {
   // Desktop app: settings and notes of the older WebKit build, copied in once.
   if (D?.takeImport) await D.takeImport().then(async (d) => { if (d) { await P.importOld(d); await D.importDone(); } }).catch((e) => console.warn("import", e));
-  if (PANEL) { document.body.classList.add("panel"); document.title = "Inkwell AI"; }
+  if (PANEL) { document.body.classList.add("panel"); document.title = "Reefora PDF AI"; }
   wire();
   const colors = await P.getSetting("colors", null);
   if (colors) Object.assign(S.color, colors);

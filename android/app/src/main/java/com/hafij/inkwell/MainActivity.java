@@ -272,7 +272,7 @@ public class MainActivity extends Activity {
             try (OutputStream o = os) { o.write(bytes); }
             done(id, true, "");
         } catch (SecurityException e) {
-            done(id, false, "Android does not let Inkwell change this file. Use Save as to save a copy.");
+            done(id, false, "Android does not let Reefora PDF change this file. Use Save as to save a copy.");
         } catch (Exception e) {
             done(id, false, String.valueOf(e.getMessage()));
         }

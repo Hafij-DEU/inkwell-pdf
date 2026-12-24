@@ -1,7 +1,7 @@
 {
   "name": "inkwell-pdf",
   "productName": "Inkwell PDF",
-  "version": "0.8.12",
+  "version": "0.9.0",
   "description": "Write on PDFs, add comments, ask AI",
   "homepage": "https://github.com/Hafij-DEU/inkwell-pdf",
   "author": { "name": "Hafij-DEU", "email": "hafij-deu@users.noreply.github.com" },
@@ -37,9 +37,9 @@
       "icon": "electron/icon.png",
       "maintainer": "Hafij-DEU <hafij-deu@users.noreply.github.com>",
       "synopsis": "Write on PDFs, add comments, ask AI",
-      "description": "Inkwell PDF: pen, highlighter, text boxes, images and comments on PDFs, saved into the PDF itself or a Xournal++ .xopp file, with an AI sidebar.",
+      "description": "Reefora PDF: pen, highlighter, text boxes, images and comments on PDFs, saved into the PDF itself or a Xournal++ .xopp file, with an AI sidebar.",
       "syncDesktopName": true,
-      "desktop": { "entry": { "Name": "Inkwell PDF", "StartupWMClass": "inkwell-pdf" } }
+      "desktop": { "entry": { "Name": "Reefora PDF", "Keywords": "PDF;Inkwell;Inkwell PDF;annotate;notes;", "StartupWMClass": "inkwell-pdf" } }
     },
     "win": {
       "target": ["nsis"],
@@ -51,7 +51,7 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Inkwell PDF"
+      "shortcutName": "Reefora PDF"
     },
     "deb": {
       "packageName": "inkwell-pdf",

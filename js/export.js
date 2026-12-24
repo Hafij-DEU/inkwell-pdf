@@ -227,7 +227,7 @@ async function addNoteAnnot(pdf, page, it, inv, shared, nm) {
   const ap = ctx.register(ctx.formXObject(await itemOps(it, inv, shared, res), { BBox: rect, Resources: res.dict }));
   const ref = ctx.register(ctx.obj({
     Type: "Annot", Subtype: "Text", Rect: rect, F: 4 | 8 | 16, P: page.ref, NM: PDFString.of(nm),
-    T: PDFHexString.fromText(it.author || "Inkwell"), M: PDFString.fromDate(new Date()),
+    T: PDFHexString.fromText(it.author || "Reefora PDF"), M: PDFString.fromDate(new Date()),
     Contents: PDFHexString.fromText(it.text || ""), Name: PDFName.of("Comment"), Open: false,
     C: it.color.slice(0, 3), AP: { N: ap },
   }));
@@ -292,7 +292,7 @@ export async function writeAnnotated(cleanBytes, pagesItems, transforms, meta = 
       const base = {
         Type: "Annot", Rect: rect, F: 4, P: page.ref,
         NM: PDFString.of(`${NM_PREFIX}${index}:${++n}`),
-        T: PDFHexString.fromText("Inkwell"),
+        T: PDFHexString.fromText("Reefora PDF"),
         M: PDFString.fromDate(new Date()),
         AP: { N: ap },
       };
@@ -320,7 +320,7 @@ export async function writeAnnotated(cleanBytes, pagesItems, transforms, meta = 
   if (n) {
     await pdf.attach(new TextEncoder().encode(JSON.stringify(notes)), NOTES_FILE, {
       mimeType: "application/json",
-      description: "Inkwell PDF ink (editable copy of the annotations)",
+      description: "Reefora PDF ink (editable copy of the annotations)",
       modificationDate: new Date(),
       afRelationship: AFRelationship.Supplement,
     });

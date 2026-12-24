@@ -554,7 +554,7 @@ function createMainAiClient({ secretStore, fetchImpl }) {
     if (typeof model !== "string" || !model.trim()) throw new Error("model is required");
     if (!Array.isArray(messages)) throw new Error("messages must be an array");
     const key = secretStore.getKey();
-    const headers = { "Content-Type": "application/json", "X-Title": "Inkwell PDF" };
+    const headers = { "Content-Type": "application/json", "X-Title": "Reefora PDF" };
     if (key) headers.Authorization = `Bearer ${key}`;
     const res = await doFetch(cleanBase + "/chat/completions", {
       method: "POST",

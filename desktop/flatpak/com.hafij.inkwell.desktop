@@ -1,9 +1,10 @@
 [Desktop Entry]
-Name=Inkwell PDF
+Name=Reefora PDF
 Comment=Write on PDFs, add comments, ask AI
 Exec=inkwell-pdf %U
 Terminal=false
 Type=Application
+Keywords=PDF;Inkwell;Inkwell PDF;annotate;notes;
 Icon=com.hafij.inkwell
 StartupWMClass=inkwell-pdf
 Categories=Office;Viewer;

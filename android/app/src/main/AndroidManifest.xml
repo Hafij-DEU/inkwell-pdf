@@ -13,7 +13,7 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="Inkwell PDF"
+        android:label="Reefora PDF"
         android:theme="@style/AppTheme"
         android:supportsRtl="true">
 
@@ -27,20 +27,20 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <intent-filter android:label="Annotate in Inkwell PDF">
+            <intent-filter android:label="Annotate in Reefora PDF">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
-            <intent-filter android:label="Open in Inkwell PDF">
+            <intent-filter android:label="Open in Reefora PDF">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
                 <data android:mimeType="application/x-xopp" />
             </intent-filter>
-            <intent-filter android:label="Annotate in Inkwell PDF">
+            <intent-filter android:label="Annotate in Reefora PDF">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />

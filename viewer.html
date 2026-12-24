@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Inkwell PDF</title>
+<title>Reefora PDF</title>
 <link rel="icon" href="icons/icon32.png">
 <link rel="stylesheet" href="css/viewer.css">
 <script type="module" src="js/app.js"></script>
@@ -117,7 +117,7 @@
     <button class="tb small" id="find-next" title="Next (Enter)"><svg><use href="#i-down"/></svg></button>
   </div>
   <button class="tb" id="btn-read" title="Read aloud (Ctrl+Shift+U)" aria-label="Read aloud"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18.3 6.3a8 8 0 0 1 0 11.4"/></svg></button>
-  <button class="tb" id="btn-help" title="How to use Inkwell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17h.01"/></svg></button>
+  <button class="tb" id="btn-help" title="How to use Reefora PDF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17h.01"/></svg></button>
   <button class="tb" id="btn-settings" title="Settings"><svg><use href="#i-settings"/></svg></button>
   <button class="tb ai-toggle" id="btn-ai" title="AI sidebar (Ctrl+J)"><svg><use href="#i-ai"/></svg><span>AI</span></button>
   <button class="tb android-only" id="m-search-btn" title="Find in PDF" aria-label="Find in PDF"><svg><use href="#i-search"/></svg></button>
@@ -138,10 +138,10 @@
     <div id="welcome">
       <div class="welcome-card">
         <img src="icons/icon128.png" alt="" width="64" height="64">
-        <h1>Inkwell PDF</h1>
+        <h1>Reefora PDF</h1>
         <p>Write on PDFs with pen and highlighter, then ask the AI about them.</p>
         <button class="primary" id="welcome-open">Open a PDF</button>
-        <p class="hint">or drop a .pdf / .xopp file here · <a href="#" id="welcome-help">How to use Inkwell</a></p>
+        <p class="hint">or drop a .pdf / .xopp file here · <a href="#" id="welcome-help">How to use Reefora PDF</a></p>
         <div id="url-prompt" hidden>
           <p id="url-msg"></p>
           <button class="primary" id="url-allow">Allow and open</button>
@@ -285,7 +285,7 @@
   <button role="menuitem" data-mm="read" class="m-phone-only">Read aloud</button>
   <hr>
   <button role="menuitem" data-mm="settings" class="m-phone-only">Settings</button>
-  <button role="menuitem" data-mm="help">How to use Inkwell</button>
+  <button role="menuitem" data-mm="help">How to use Reefora PDF</button>
   <button role="menuitem" data-whatsnew>What's new</button>
 </div>
 
@@ -327,11 +327,11 @@
 <input type="file" id="file-input" accept=".pdf,.xopp,application/pdf" multiple hidden>
 <input type="file" id="image-input" accept="image/*" hidden>
 <dialog id="intro-dlg" aria-labelledby="intro-title">
-  <div class="dlg-head"><h3 id="intro-title">How to use Inkwell PDF</h3><button type="button" class="tb small" id="intro-close" title="Close (Esc)" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+  <div class="dlg-head"><h3 id="intro-title">How to use Reefora PDF</h3><button type="button" class="tb small" id="intro-close" title="Close (Esc)" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
   <div class="intro-body">
     <section>
       <h4>Open</h4>
-      <p>Open button or <kbd>Ctrl</kbd>+<kbd>O</kbd>, drop a PDF on the window, or use <i>Open with Inkwell PDF</i> in your file manager. A <b>.xopp</b> file (Xournal++) opens with its PDF.</p>
+      <p>Open button or <kbd>Ctrl</kbd>+<kbd>O</kbd>, drop a PDF on the window, or use <i>Open with Reefora PDF</i> in your file manager. A <b>.xopp</b> file (Xournal++) opens with its PDF.</p>
     </section>
     <section>
       <h4>Tools</h4>
@@ -368,7 +368,7 @@
     </section>
     <section class="intro-about">
       <h4>About</h4>
-      <p>Inkwell PDF is made by <b>Md. Hafijur Rahman</b>. Source code, releases and issues: <a href="https://github.com/Hafij-DEU/inkwell-pdf" target="_blank" rel="noopener">github.com/Hafij-DEU/inkwell-pdf</a>.</p>
+      <p>Reefora PDF is made by <b>Md. Hafijur Rahman</b>. Source code, releases and issues: <a href="https://github.com/Hafij-DEU/inkwell-pdf" target="_blank" rel="noopener">github.com/Hafij-DEU/inkwell-pdf</a>.</p>
     </section>
   </div>
   <div class="intro-foot"><button type="button" data-whatsnew>What's new</button><button type="button" class="primary" id="intro-ok">Start</button></div>
@@ -466,7 +466,7 @@
           <option value="60">1 hour unused</option>
         </select>
       </label>
-      <label class="check"><input type="checkbox" id="set-restore"> Reopen the PDFs from last time when Inkwell starts</label>
+      <label class="check"><input type="checkbox" id="set-restore"> Reopen the PDFs from last time when Reefora PDF starts</label>
       <p class="note">Ctrl+Shift+T reopens the PDF you closed last. Right-click a tab to move it to its own window.</p>
       <p class="note">Each tab keeps its own Web AI chat; switching tabs does not reload it. A sleeping chat frees its memory (each takes several hundred MB) and reopens, same conversation, when you open its tab. The tab you are on never sleeps.</p>
       </div>
@@ -476,7 +476,7 @@
       <ul id="folder-list" class="folder-list ext-only"></ul>
       <p class="note ext-only" id="folder-none">No folders allowed yet.</p>
       <p class="note ok ext-only" id="native-on" hidden>Save helper installed: Save and autosave replace any PDF opened from your disk, wherever it is. No folders needed.</p>
-      <p class="note ext-only" id="native-off" hidden>Tip: install the save helper (run <b>native-host/install.sh</b> from the Inkwell folder, then restart the browser) and Save replaces PDFs anywhere on your disk, with no folders or browser flags.</p>
+      <p class="note ext-only" id="native-off" hidden>Tip: install the save helper (run <b>native-host/install.sh</b> from the Reefora PDF folder, then restart the browser) and Save replaces PDFs anywhere on your disk, with no folders or browser flags.</p>
       <p class="note warn ext-only" id="fsa-off" hidden>Brave has file saving turned off, so Save can't replace the PDF. Open <b>brave://flags/#file-system-access-api</b>, set it to <b>Enabled</b>, relaunch Brave, then allow your folder here.</p>
       <div class="row ext-only"><button type="button" id="folder-add">Allow a folder…</button></div>
       <h3>Sidebar</h3>

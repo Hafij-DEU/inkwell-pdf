@@ -22,7 +22,7 @@ put() { # $1 = browser config dir, $2 = folder for the helper script
   cat > "$cfg/NativeMessagingHosts/$NAME.json" <<JSON
 {
   "name": "$NAME",
-  "description": "Inkwell PDF save helper (writes the PDF you opened back to disk)",
+  "description": "Reefora PDF save helper (writes the PDF you opened back to disk)",
   "path": "$bin/inkwell-host.py",
   "type": "stdio",
   "allowed_origins": ["chrome-extension://$EXT_ID/"]
@@ -31,7 +31,7 @@ JSON
   echo "  $cfg"
   done_any=1
 }
-echo "Inkwell save helper:"
+echo "Reefora PDF save helper:"
 for cfg in "${plain[@]}"; do [ -d "$cfg" ] && put "$cfg" "$HOME/.local/share/inkwell-pdf/host"; done
 for s in brave chromium; do
   [ -d "$HOME/snap/$s" ] || continue
@@ -41,4 +41,4 @@ for s in brave chromium; do
 done
 if [ $REMOVE = 1 ]; then echo "  removed"; exit 0; fi
 [ $done_any = 1 ] || { echo "  no Chromium-based browser found"; exit 1; }
-echo "Done. Reload Inkwell (or restart the browser); Ctrl+S then saves into the PDF itself."
+echo "Done. Reload Reefora PDF (or restart the browser); Ctrl+S then saves into the PDF itself."
