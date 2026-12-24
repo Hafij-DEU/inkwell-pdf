@@ -292,6 +292,12 @@ handle("write_file", (e, p, bytes, expect) => {
   }
   writeAtomic(target, Buffer.from(bytes));
 });
+const deviceCount = require("./device-count.cjs").create({ file: path.join(app.getPath("userData"), "device-count.json"), version: app.getVersion() });
+handle("count_device", (_e, on) => {
+  if (typeof on === "boolean") deviceCount.setEnabled(on);
+  return deviceCount.enabled();
+});
+
 const shareFile = require("./share.cjs").create({ dir: path.join(app.getPath("userData"), "share"), clipboard, ClipboardItem, shell });
 handle("share_file", (_e, name, bytes, how) => shareFile(name, bytes, how));
 handle("startup_files", (e) => stOf(e)?.files || []);
@@ -579,5 +585,6 @@ if (!app.requestSingleInstanceLock({ files: myFiles })) {
     await loadOldData();
     await importCookies();
     createWindow(myFiles);
+    deviceCount.start();
   });
 }

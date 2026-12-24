@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld("inkwellElectron", {
   webUse: (id) => call("web_use", id),
   webClose: (id) => call("web_close", id),
   openExternal: (url) => call("open_external", url),
+  /** Whether this device is counted; with true or false: turns it on or off first. */
+  countDevice: (on) => call("count_device", on),
   listFonts: () => call("list_fonts"),
   fontFile: (family, bold, italic) => call("font_file", family, bold, italic),
   webOpen: (url, r) => call("web_open", url, r),

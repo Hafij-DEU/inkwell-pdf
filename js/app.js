@@ -699,6 +699,11 @@ function initOpenMenu() {
   $("#set-open-row").hidden = !DESK;
   $("#set-open-mode").onchange = (e) => setOpenMode(e.target.value);
   $("#set-restore").onchange = (e) => setRestore(e.target.checked);
+  if (D?.countDevice) {
+    $("#set-count-row").hidden = false;
+    D.countDevice().then((on) => ($("#set-count").checked = on), () => {});
+    $("#set-count").onchange = (e) => D.countDevice(e.target.checked);
+  }
   if (DESK) initTabMenu();
   $("#set-web-sleep").onchange = (e) => setWebSleep(e.target.value);
   document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest?.("#open-menu, #btn-open-more")) menu.hidden = true; });

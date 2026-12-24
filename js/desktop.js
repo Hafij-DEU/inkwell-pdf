@@ -63,6 +63,11 @@ const androidD = A ? {
     const n = A.size(path);
     return Promise.resolve(n >= 0 ? n : null);
   },
+  /** Whether this device is counted; with true or false: turns it on or off first. */
+  countDevice(on) {
+    if (typeof on === "boolean") A.setCountDevice(on);
+    return Promise.resolve(A.countDevice());
+  },
   startupFiles() {
     return Promise.resolve(JSON.parse(A.startupFiles() || "[]"));
   },

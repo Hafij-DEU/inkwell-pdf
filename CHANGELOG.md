@@ -2,6 +2,9 @@
 
 Newest first. The app's "What's new" is made from this file: run `node tools/make_changelog.mjs` after editing it.
 
+## 0.10.0 - 2026-12-24
+- New: The Android and desktop apps count how many devices use them: once a day they send their version, the system and a code that changes every month, no name and no documents. Turn it off with Count this device in Settings.
+
 ## 0.9.0 - 2026-12-24
 - New: The app has a new name: Inkwell PDF is now Reefora PDF.
 - Improved: The icon you know stays, with a small reef detail added.

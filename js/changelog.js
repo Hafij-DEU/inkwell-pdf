@@ -1,6 +1,16 @@
 // Made from CHANGELOG.md by tools/make_changelog.mjs. Do not edit.
 export const RELEASES = [
   {
+    "version": "0.10.0",
+    "date": "2026-12-24",
+    "changes": [
+      {
+        "type": "New",
+        "text": "The Android and desktop apps count how many devices use them: once a day they send their version, the system and a code that changes every month, no name and no documents. Turn it off with Count this device in Settings."
+      }
+    ]
+  },
+  {
     "version": "0.9.0",
     "date": "2026-12-24",
     "changes": [
@@ -75,32 +85,6 @@ export const RELEASES = [
       {
         "type": "Fixed",
         "text": "Ask AI, Explain, Send PDF and Send page on Android."
-      }
-    ]
-  },
-  {
-    "version": "0.8.10",
-    "date": "2026-12-05",
-    "changes": [
-      {
-        "type": "New",
-        "text": "Separate layouts for Android phones and tablets, with a floating tool dock and AI button."
-      },
-      {
-        "type": "Improved",
-        "text": "Smoother pen pressure, eraser-end and side-button support on Android tablets."
-      },
-      {
-        "type": "Fixed",
-        "text": "\"File access not granted\" when opening older recent PDFs in the desktop app."
-      },
-      {
-        "type": "Fixed",
-        "text": "A resting palm no longer scrolls the page or cuts off pen strokes."
-      },
-      {
-        "type": "Removed",
-        "text": "The extra note text below the Web AI panel."
       }
     ]
   }

@@ -8,7 +8,7 @@ Reefora PDF was called Inkwell PDF up to version 0.8.12. The package names, comm
 The same editor as its own app, no browser needed. Download `inkwell-pdf_<version>_amd64.deb` from the latest release and install it:
 
 ```bash
-sudo apt install ./inkwell-pdf_0.9.0_amd64.deb
+sudo apt install ./inkwell-pdf_0.10.0_amd64.deb
 ```
 
 Windows 10/11: download `inkwell-pdf-<version>-setup.exe` from the latest release and run it (installs for your user; App Hub for Windows can install and update it too). Read aloud downloads the Windows build of Piper.
@@ -79,3 +79,9 @@ V select text · P pen · H highlighter · E eraser · T text · M move · Ctrl+
 - `python3 tools/make_icons.py` copies the icon from `tools/icon/` to the extension, desktop and Android folders.
 
 Third-party: pdf.js 6.5.438 (Apache-2.0), pdf-lib 1.17.1 (MIT) in `vendor/`.
+
+## Privacy
+
+Once a day the desktop and Android apps tell the developer that one more device uses them: the app's version, the system and a
+code that changes every month. No name, file or address is stored, and nothing is sent on the first day.
+**Settings › Privacy › Count this device** turns it off.

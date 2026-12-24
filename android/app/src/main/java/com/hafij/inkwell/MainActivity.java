@@ -97,6 +97,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         created = getSharedPreferences("created", MODE_PRIVATE);
+        DeviceCount.start(this);
         root = new FrameLayout(this);
         main = new WebView(this);
         // Disable Android 14+ system stylus handwriting interception and focus outline on the canvas WebView.
@@ -704,6 +705,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void textMenu(boolean on) {
             textMenu = on;
+        }
+
+        @JavascriptInterface
+        public boolean countDevice() {
+            return DeviceCount.enabled(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void setCountDevice(boolean on) {
+            DeviceCount.setEnabled(MainActivity.this, on);
         }
 
         @JavascriptInterface
