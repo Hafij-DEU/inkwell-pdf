@@ -11,6 +11,7 @@ import { initFontPicker } from "./fonts.js";
 import { initReadAloud } from "./readaloud.js";
 import { initShare } from "./share.js";
 import { initWhatsNew } from "./whatsnew.js";
+import { initUpdate } from "./update.js";
 
 const PDFJS = new URL("../vendor/pdfjs/", import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs";
@@ -508,13 +509,13 @@ function showWelcome() {
 }
 
 // ---- look: light/dark (setting "ui.theme": system | light | dark) and, in the desktop app,
-// Harbor Settings' glass (setting "ui.glass": harbor | off). Never applied to the PDF pages.
-let uiTheme = "system", uiGlass = "harbor", sysLook = {};
+// the glass look, one choice shared with Reefora Settings. Never applied to the PDF pages.
+let uiTheme = "system", sysLook = {};
 const GNOME_ACCENT = { blue: "#3584e4", teal: "#2190a4", green: "#3a944a", yellow: "#c88800", orange: "#ed5b00",
   red: "#e62d42", pink: "#d56199", purple: "#9141ac", slate: "#6f8396" };
-const LUMINA_HUE = { AURORA: "#8b5cf6", SUNSET: "#ec4899", OCEAN: "#3b82f6", CANDY: "#a78bfa", FOREST: "#14b8a6" };
+const LUMINA_HUE = { AURORA: "#8b5cf6", SUNSET: "#ec4899", OCEAN: "#3b82f6", CANDY: "#a78bfa", FOREST: "#14b8a6", BLUSH: "#d6336c" };
 async function refreshLook() {
-  if (DESK) sysLook = (await D.look().catch(() => null)) || {};
+  if (DESK) { sysLook = (await D.look().catch(() => null)) || {}; showGlass(); }
   applyLook();
 }
 function applyLook() {
@@ -522,9 +523,10 @@ function applyLook() {
   const sysDark = DESK ? sysLook._dark === "1" : matchMedia("(prefers-color-scheme: dark)").matches;
   h.classList.toggle("theme-dark", uiTheme === "dark" || (uiTheme === "system" && sysDark));
   const style = String(sysLook.style || "").toUpperCase();
-  const glass = DESK && uiGlass === "harbor" && !!style && !["NONE", "OFF"].includes(style);
+  const effect = String(sysLook.effect || "").toUpperCase();
+  const glass = DESK && !!style && effect !== "OFF" && !["NONE", "OFF"].includes(style);
   h.classList.toggle("glass", glass);
-  h.classList.toggle("soft", glass && /^SOFT/i.test(sysLook.effect || ""));
+  h.classList.toggle("soft", glass && effect === "SOFT");
   // One hue: Lumina Colourful's middle colour, else the calm indigo.
   let hue = "#6366f1";
   if (sysLook.lumina === "COLOURFUL") {
@@ -541,18 +543,37 @@ function setTheme(v) {
   if ($("#set-theme")) $("#set-theme").value = uiTheme;
   applyLook();
 }
-function setGlass(v) {
-  uiGlass = v === "off" ? "off" : "harbor";
-  setSetting("ui.glass", uiGlass);
-  if ($("#set-glass")) $("#set-glass").value = uiGlass;
-  applyLook();
+// Settings > Glass shows and changes the app's own values.
+function showGlass() {
+  const own = sysLook._own === "1", off = String(sysLook.effect || "").toUpperCase() === "OFF";
+  const colourful = sysLook.lumina === "COLOURFUL";
+  $("#set-glass").value = !own ? "global" : off ? "off" : "lumina";
+  $("#set-glass-own").hidden = !own || off;
+  $("#set-glass-effect").value = String(sysLook.effect || "STRONG").toUpperCase();
+  $("#set-glass-style").value = colourful ? "COLOURFUL" : "CALM";
+  $("#set-glass-colours-row").hidden = !colourful;
+  $("#set-glass-colours").value = sysLook["lumina-colours"] || "AURORA";
+  $("#set-glass-colour-row").hidden = !colourful || sysLook["lumina-colours"] !== "CUSTOM";
+  if (/^#[0-9a-f]{6}$/i.test(sysLook["lumina-colour"] || "")) $("#set-glass-colour").value = sysLook["lumina-colour"];
+}
+async function setGlass(values) {
+  try { await D.setLook(values); } catch (e) { console.error("Cannot save the glass look:", e); }
+  await refreshLook();
 }
 async function initLook() {
   $("#set-theme").onchange = (e) => setTheme(e.target.value);
-  $("#set-glass").onchange = (e) => setGlass(e.target.value);
+  $("#set-glass").onchange = (e) => setGlass({ global: null, off: { effect: "OFF" }, lumina: { effect: "STRONG", style: "PLANNER" } }[e.target.value]);
+  $("#set-glass-effect").onchange = (e) => setGlass({ effect: e.target.value });
+  $("#set-glass-style").onchange = (e) => setGlass({ lumina: e.target.value });
+  $("#set-glass-colours").onchange = (e) => setGlass({ "lumina-colours": e.target.value });
+  $("#set-glass-colour").onchange = (e) => setGlass({ "lumina-colour": e.target.value });
   $("#set-glass-row").hidden = !DESK;
   setTheme(await P.getSetting("ui.theme", "system"));
-  setGlass(await P.getSetting("ui.glass", "harbor"));
+  // 0.10.0 and older kept "Off" to itself: move it to the shared choice, once.
+  if (DESK && (await P.getSetting("ui.glass", "harbor")) === "off") {
+    await setGlass({ effect: "OFF" });
+    setSetting("ui.glass", "harbor");
+  }
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyLook);
   await refreshLook();
   if (DESK) { window.addEventListener("focus", refreshLook); setInterval(refreshLook, 15000); }
@@ -4773,7 +4794,9 @@ async function init() {
   if (DESK) { setRestore(await P.getSetting("open.restore", true)); closedList = (await P.getSetting("closed.list", [])) || []; }
   showRecent();
   if (PANEL) initPanel();
-  initWhatsNew({ $, P, auto: !PANEL, onToggle: () => { webPlaced = ""; placeWeb(); } }).catch((e) => console.warn("what's new", e));
+  initWhatsNew({ $, P, auto: !PANEL, onToggle: () => { webPlaced = ""; placeWeb(); } })
+    .then(() => initUpdate({ $, D, toast, onToggle: () => { webPlaced = ""; placeWeb(); } }))
+    .catch((e) => console.warn("what's new", e));
   const file = new URLSearchParams(location.search).get("file");
   if (file) openUrl(file);
   else if (D) D.startupFiles().then(async (f) => {

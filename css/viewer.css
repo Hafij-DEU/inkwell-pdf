@@ -325,8 +325,8 @@ body.hl-drag .textLayer ::selection { background: var(--hl-drag); }
 #recent button.open { flex: 1; text-align: left; background: none; border: 0; padding: 7px 8px; border-radius: 6px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #recent button.open:hover { background: var(--surface-2); }
 #recent small { color: var(--muted); white-space: nowrap; }
-button.primary, #ai-settings button { height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; }
-button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+button.primary, #ai-settings button, .intro-foot button { height: 36px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; }
+button.primary, .intro-foot button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
 #ai-settings button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; } /* beats "#ai-settings button" */
 #drop-hint { display: none; position: absolute; inset: 12px; border: 3px dashed #fff; border-radius: 14px; color: #fff; font-size: 22px; font-weight: 600; place-items: center; background: rgba(47,95,208,.35); pointer-events: none; z-index: 10; }
 body.dragging #drop-hint { display: grid; }
@@ -396,20 +396,20 @@ body.no-ai #ai, body.no-ai #splitter { display: none; }
 #settings-dlg { width: min(520px, calc(100vw - 32px)); max-height: 86vh; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
 .tb.tstyle { min-width: 28px; font: 600 14px/1 system-ui, sans-serif; }
 #settings-dlg::backdrop { background: rgb(0 0 0 / .3); }
-#intro-dlg, #whatsnew-dlg { width: min(600px, calc(100vw - 32px)); max-height: 86vh; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
-#intro-dlg[open], #whatsnew-dlg[open] { display: flex; flex-direction: column; overflow: hidden; }
-#intro-dlg::backdrop, #whatsnew-dlg::backdrop { background: rgb(0 0 0 / .3); }
-#intro-dlg .dlg-head, #whatsnew-dlg .dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 4px; }
-#intro-dlg .dlg-head h3, #whatsnew-dlg .dlg-head h3 { margin: 0; font-size: 17px; }
-#intro-dlg .intro-body, #whatsnew-dlg .intro-body { overflow-y: auto; padding: 4px 16px 8px; font-size: 13.5px; line-height: 1.5; }
+#intro-dlg, #whatsnew-dlg, #update-dlg { width: min(600px, calc(100vw - 32px)); max-height: 86vh; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
+#intro-dlg[open], #whatsnew-dlg[open], #update-dlg[open] { display: flex; flex-direction: column; overflow: hidden; }
+#intro-dlg::backdrop, #whatsnew-dlg::backdrop, #update-dlg::backdrop { background: rgb(0 0 0 / .3); }
+#intro-dlg .dlg-head, #whatsnew-dlg .dlg-head, #update-dlg .dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 4px; }
+#intro-dlg .dlg-head h3, #whatsnew-dlg .dlg-head h3, #update-dlg .dlg-head h3 { margin: 0; font-size: 17px; }
+#intro-dlg .intro-body, #whatsnew-dlg .intro-body, #update-dlg .intro-body { overflow-y: auto; padding: 4px 16px 8px; font-size: 13.5px; line-height: 1.5; }
 #intro-dlg section { margin: 10px 0 14px; }
 #intro-dlg h4 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 #intro-dlg p { margin: 4px 0; }
 #intro-dlg ul { margin: 4px 0; padding-left: 18px; }
 #intro-dlg li { margin: 3px 0; }
 #intro-dlg kbd { font: 12px/1 ui-monospace, monospace; padding: 2px 5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; background: var(--bg, transparent); white-space: nowrap; }
-#intro-dlg .intro-foot, #whatsnew-dlg .intro-foot { display: flex; justify-content: flex-end; padding: 10px 16px 14px; border-top: 1px solid var(--border); }
-#whatsnew-dlg .intro-foot, #intro-dlg .intro-foot { gap: 8px; }
+#intro-dlg .intro-foot, #whatsnew-dlg .intro-foot, #update-dlg .intro-foot { display: flex; justify-content: flex-end; padding: 10px 16px 14px; border-top: 1px solid var(--border); }
+#whatsnew-dlg .intro-foot, #intro-dlg .intro-foot, #update-dlg .intro-foot { gap: 8px; }
 .wn-open { margin-right: auto; }
 .wn-card { border: 1px solid var(--border); border-radius: 10px; margin: 8px 0; background: var(--surface-2); }
 .wn-card summary { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px; cursor: pointer; font-size: 14.5px; }
@@ -597,7 +597,7 @@ body:not(.desktop) .desktop-only { display: none !important; }
 .font-none { font-size: 12px; color: var(--muted); padding: 6px 10px; margin: 0; }
 #font-local { color: var(--accent); font-weight: 600; }
 
-/* ---------- Lumina Glass: the desktop app follows Harbor Settings' glass (html.glass).
+/* ---------- Lumina Glass: the desktop app follows Reefora Settings' glass (html.glass).
    Only the app around the PDF: the grey desk and the pages keep their own colours. ---------- */
 html.glass {
   --g-hue: #6366f1;
@@ -639,7 +639,7 @@ html.glass #thumbs, html.glass #ai {
 html.glass #splitter { background: transparent; }
 html.glass #selbar { color: var(--text); } /* the plain bar is dark with light text; on glass it is light */
 html.glass #selbar .hl-dot.active { border-color: #fff; }
-html.glass .menu, html.glass #selbar, html.glass #readbar, html.glass #settings-dlg, html.glass #intro-dlg, html.glass #whatsnew-dlg {
+html.glass .menu, html.glass #selbar, html.glass #readbar, html.glass #settings-dlg, html.glass #intro-dlg, html.glass #whatsnew-dlg, html.glass #update-dlg {
   background: var(--g-bar); border: 1px solid var(--g-rim); box-shadow: var(--g-edge), var(--g-shadow);
   backdrop-filter: blur(20px);
 }

@@ -380,6 +380,12 @@
   <div class="intro-foot"><button type="button" class="primary" id="whatsnew-ok">OK</button></div>
 </dialog>
 
+<dialog id="update-dlg" aria-labelledby="update-title">
+  <div class="dlg-head"><h3 id="update-title"></h3></div>
+  <div class="intro-body"><p class="note" id="update-current"></p><ul id="update-notes"></ul><p id="update-state" role="status"></p></div>
+  <div class="intro-foot"><button type="button" class="wn-open" id="update-skip">Skip this version</button><button type="button" id="update-later">Later</button><button type="button" class="primary" id="update-go"></button></div>
+</dialog>
+
 <dialog id="settings-dlg" aria-label="Settings">
     <form id="ai-settings" class="ai-pane">
       <div class="dlg-head"><h3>Settings</h3><button type="button" class="tb small" id="settings-close" title="Close (Esc)" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div>
@@ -396,11 +402,28 @@
       <div id="set-glass-row" hidden>
       <label>Glass
         <select id="set-glass">
-          <option value="harbor">Follow Harbor Settings</option>
+          <option value="global">Same as global</option>
+          <option value="lumina">Lumina Glass</option>
           <option value="off">Off</option>
         </select>
       </label>
-      <p class="note">The look Harbor Settings picks (Lumina Glass and its colours) for the toolbar, sidebars and menus. PDF pages are never tinted.</p>
+      <div id="set-glass-own" hidden>
+      <label>Glass effect
+        <select id="set-glass-effect"><option value="STRONG">Strong</option><option value="SOFT">Soft</option></select>
+      </label>
+      <label>Lumina style
+        <select id="set-glass-style"><option value="CALM">Calm</option><option value="COLOURFUL">Colourful</option></select>
+      </label>
+      <label id="set-glass-colours-row" hidden>Colours
+        <select id="set-glass-colours">
+          <option value="AURORA">Aurora</option><option value="SUNSET">Sunset</option><option value="OCEAN">Ocean</option>
+          <option value="CANDY">Candy</option><option value="FOREST">Forest</option><option value="BLUSH">Blush</option>
+          <option value="ACCENT">System accent</option><option value="CUSTOM">Custom colour</option>
+        </select>
+      </label>
+      <label id="set-glass-colour-row" hidden>Custom colour <input id="set-glass-colour" type="color" value="#8b5cf6"></label>
+      </div>
+      <p class="note">The look of the toolbar, sidebars and menus. PDF pages are never tinted. Reefora Settings can change it too.</p>
       </div>
       <h3>Mouse buttons</h3>
       <label>Wheel press (middle click) on the page
@@ -519,6 +542,10 @@
         </label>
       </details>
       <p class="note warn">Privacy: when you ask, the PDF's text (or the part that fits) is sent to the AI provider you picked.</p>
+      </div>
+      <div class="row" id="update-setting" hidden>
+        <label class="check"><input type="checkbox" id="set-update"> Check for new versions once a day</label>
+        <button type="button" id="update-now">Check now</button>
       </div>
       <div class="row end">
         <button type="button" class="wn-open" data-whatsnew>What's new</button>

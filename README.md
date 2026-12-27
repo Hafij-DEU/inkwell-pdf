@@ -8,7 +8,7 @@ Reefora PDF was called Inkwell PDF up to version 0.8.12. The package names, comm
 The same editor as its own app, no browser needed. Download `inkwell-pdf_<version>_amd64.deb` from the latest release and install it:
 
 ```bash
-sudo apt install ./inkwell-pdf_0.10.0_amd64.deb
+sudo apt install ./inkwell-pdf_0.11.0_amd64.deb
 ```
 
 Windows 10/11: download `inkwell-pdf-<version>-setup.exe` from the latest release and run it (installs for your user; App Hub for Windows can install and update it too). Read aloud downloads the Windows build of Piper.
@@ -18,7 +18,7 @@ Open PDFs with **Open**, by dropping them on the window, or with "Open with Reef
 ## Android app (.apk)
 
 `inkwell-pdf-<version>.apk` on the releases page (package `com.hafij.inkwell`). It replaces the old
-Inkwell app and installs over it. Open a PDF from Files or any app (Open with / Share), or with the
+Reefora PDF app and installs over it. Open a PDF from Files or any app (Open with / Share), or with the
 Open button. Saving and autosave write back into the same file; the `.xopp` notes next to a PDF ask
 once where to go. Pen pressure, stylus eraser (eraser end or side button), two-finger pinch zoom,
 long-press text selection with the highlight bar, and the Web AI panel all work.

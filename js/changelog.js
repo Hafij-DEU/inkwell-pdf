@@ -1,6 +1,24 @@
 // Made from CHANGELOG.md by tools/make_changelog.mjs. Do not edit.
 export const RELEASES = [
   {
+    "version": "0.11.0",
+    "date": "2026-12-27",
+    "changes": [
+      {
+        "type": "New",
+        "text": "In the desktop app, a pop-up tells you when a new version is out. On Ubuntu and Debian it installs it when you press Update. You can skip a version, or turn the daily check off in Settings."
+      },
+      {
+        "type": "New",
+        "text": "The Linux desktop app has its own glass settings: strong or soft, calm or colourful, eight colour sets, or off. It works without Reefora Settings."
+      },
+      {
+        "type": "Fixed",
+        "text": "Count this device in Settings works in the desktop app."
+      }
+    ]
+  },
+  {
     "version": "0.10.0",
     "date": "2026-12-24",
     "changes": [
@@ -59,32 +77,6 @@ export const RELEASES = [
       {
         "type": "Fixed",
         "text": "On phones and small tablets, the \"Save PDF\" label pushed the search and More buttons off the screen."
-      }
-    ]
-  },
-  {
-    "version": "0.8.11",
-    "date": "2026-12-05",
-    "changes": [
-      {
-        "type": "New",
-        "text": "Linux Flatpak bundle."
-      },
-      {
-        "type": "New",
-        "text": "Read aloud on Android with the phone's own voices, with sentence and word highlighting."
-      },
-      {
-        "type": "Improved",
-        "text": "The Web AI panel on phones opens nearly full height, with a Split/Full switch."
-      },
-      {
-        "type": "Fixed",
-        "text": "Settings did not open on some Android phones."
-      },
-      {
-        "type": "Fixed",
-        "text": "Ask AI, Explain, Send PDF and Send page on Android."
       }
     ]
   }

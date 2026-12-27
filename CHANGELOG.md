@@ -2,6 +2,11 @@
 
 Newest first. The app's "What's new" is made from this file: run `node tools/make_changelog.mjs` after editing it.
 
+## 0.11.0 - 2026-12-27
+- New: In the desktop app, a pop-up tells you when a new version is out. On Ubuntu and Debian it installs it when you press Update. You can skip a version, or turn the daily check off in Settings.
+- New: The Linux desktop app has its own glass settings: strong or soft, calm or colourful, eight colour sets, or off. It works without Reefora Settings.
+- Fixed: Count this device in Settings works in the desktop app.
+
 ## 0.10.0 - 2026-12-24
 - New: The Android and desktop apps count how many devices use them: once a day they send their version, the system and a code that changes every month, no name and no documents. Turn it off with Count this device in Settings.
 

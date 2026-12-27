@@ -298,6 +298,25 @@ handle("count_device", (_e, on) => {
   return deviceCount.enabled();
 });
 
+const updater = require("./update.cjs").create({
+  file: path.join(app.getPath("userData"), "update.json"),
+  version: process.env.REEFORA_UPDATE_FROM || app.getVersion(), // an old version there shows the pop-up for a test
+  canInstall: () => process.platform === "linux" && app.isPackaged && !process.env.FLATPAK_ID && /^\/(opt|usr)\//.test(process.execPath) && fs.existsSync("/usr/bin/apt-get"),
+});
+let updateLooked = false; // one window asks at start, not every one
+handle("update_check", (_e, asked) => {
+  if (asked !== true && updateLooked) return null;
+  updateLooked = true;
+  return updater.check(asked === true);
+});
+handle("update_install", () => updater.install());
+handle("update_skip", () => updater.skip());
+handle("update_daily", (_e, on) => {
+  if (typeof on === "boolean") updater.setEnabled(on);
+  return updater.enabled();
+});
+handle("update_restart", () => { app.relaunch(); app.quit(); });
+
 const shareFile = require("./share.cjs").create({ dir: path.join(app.getPath("userData"), "share"), clipboard, ClipboardItem, shell });
 handle("share_file", (_e, name, bytes, how) => shareFile(name, bytes, how));
 handle("startup_files", (e) => stOf(e)?.files || []);
@@ -443,15 +462,41 @@ handle("ai_chat_abort", (e, reqId) => {
   if (ac) { ac.abort(); aiStreams.delete(key); }
 });
 
-// The desktop look: GNOME's light/dark and accent, and Harbor Settings' glass
+// The app's own glass choice, in the file Reefora Settings edits too. `values`
+// changes some of them; null follows the global look.
+const LOOK_VALUES = { effect: /^(OFF|SOFT|STRONG)$/, style: /^PLANNER$/, lumina: /^(CALM|COLOURFUL)$/,
+  "lumina-colours": /^(AURORA|SUNSET|OCEAN|CANDY|FOREST|BLUSH|ACCENT|CUSTOM)$/, "lumina-colour": /^#[0-9a-f]{6}$/i };
+handle("set_look", (e, values) => {
+  if (!stOf(e)) throw new Error("bad window");
+  const dir = path.join(process.env.XDG_CONFIG_HOME || path.join(app.getPath("home"), ".config"), "harbor");
+  const file = path.join(dir, "glass-inkwell-pdf");
+  let text = "global\n";
+  if (values) {
+    const m = new Map();
+    let old = ""; try { old = fs.readFileSync(file, "utf8"); } catch { /* first choice */ }
+    for (const line of old.split("\n")) { const i = line.indexOf("="); if (i > 0) m.set(line.slice(0, i).trim(), line.slice(i + 1).trim()); }
+    for (const [k, v] of Object.entries(values)) {
+      if (!Object.hasOwn(LOOK_VALUES, k) || !LOOK_VALUES[k].test(String(v))) throw new Error("bad look value");
+      m.set(k, String(v));
+    }
+    text = [...m].map(([k, v]) => `${k}=${v}\n`).join("");
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, file);
+});
+
+// The desktop look: GNOME's light/dark and accent, and Reefora Settings' glass
 // (~/.config/harbor/glass-inkwell-pdf, else glass; no key=value lines means glass-global).
 handle("look", () => {
   const gs = (key) => { try { return execFileSync("gsettings", ["get", "org.gnome.desktop.interface", key], { encoding: "utf8" }).trim().replace(/^'|'$/g, ""); } catch { return ""; } };
   const dir = path.join(process.env.XDG_CONFIG_HOME || path.join(app.getPath("home"), ".config"), "harbor");
   const read = (n) => { try { return fs.readFileSync(path.join(dir, n), "utf8"); } catch { return null; } };
-  let text = read("glass-inkwell-pdf") ?? read("glass") ?? "";
+  const own = read("glass-inkwell-pdf") || "";
+  let text = own.includes("=") ? own : read("glass") ?? "";
   if (!text.includes("=")) text = read("glass-global") || "";
-  const m = {};
+  const m = { _own: own.includes("=") ? "1" : "0" };
   for (const line of text.split("\n")) {
     const i = line.indexOf("=");
     if (i > 0) m[line.slice(0, i).trim()] = line.slice(i + 1).trim();
