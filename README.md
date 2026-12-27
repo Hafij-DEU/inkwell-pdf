@@ -1,8 +1,32 @@
 # Reefora PDF (browser extension, desktop app and Android app)
 
-Xournal++-style PDF annotator for Chrome, Brave and Edge with an AI sidebar (OpenRouter or any OpenAI-compatible server).
+Reefora PDF lets you write on PDF files as if they were paper. Use a pen that reacts to pressure, a highlighter that keeps the text sharp, an eraser, typed text, pictures and comments. You can also add blank pages for notes.
+
+<img src="docs/screenshots/pdf.webp" alt="Highlighter and pen on a PDF in Reefora PDF" width="860">
+
+Saving writes into the same PDF, so your notes also appear in other PDF programs. Your ink stays editable when you open the file again. Autosave does this for you. You can also keep the PDF untouched and store your notes in a separate .xopp file, as Xournal++ does.
+
+It is a good place to read. Every PDF opens again at the page where you stopped. Read aloud marks each sentence and word while it reads and scrolls along, at the speed you like. The desktop app has offline voices for 41 languages.
+
+A side panel holds the AI you already use: Gemini, ChatGPT, Claude, Copilot, Perplexity, DeepSeek, Grok or Mistral, with your own login. Send the whole PDF, one page or a selection, and ask about it. Nothing is sent until you press Send. With your own API key you can also chat with links to the right page and let the AI find and highlight passages.
 
 Reefora PDF was called Inkwell PDF up to version 0.8.12. The package names, commands, folders and release file names still use `inkwell`, so an update installs over the old version and keeps its data.
+
+## Features
+
+- **Pen, highlighter and eraser**: With pressure from a stylus, in any colour.
+- **Text and pictures**: Type with any installed font, and paste or insert pictures. Move and resize them later.
+- **Comments**: Sticky notes with formatting that other PDF readers show too.
+- **Saves into the PDF**: Notes are part of the file and stay editable. A flattened copy can be exported.
+- **Works with Xournal++**: Reads and writes .xopp files.
+- **Read aloud**: Marks each word as it reads. Offline voices for 41 languages in the desktop app.
+- **Remembers your place**: Opens every PDF at the page where you left it, with the AI chat you had open.
+- **AI side panel**: Eight AI services with your own login, or your own API key.
+- **AI search**: Finds passages in the document and highlights them.
+- **Find, zoom and thumbnails**: Move quickly through long documents.
+- **Share**: Send the PDF with your notes from the app.
+- **Android app**: Pen pressure, pinch to zoom, and saving back into the same file.
+- **Browser extension**: Opens PDF links in Chrome, Brave and Edge.
 
 ## Desktop app (Linux .deb, Windows .exe)
 The same editor as its own app, no browser needed. Download `inkwell-pdf_<version>_amd64.deb` from the latest release and install it:
@@ -11,7 +35,7 @@ The same editor as its own app, no browser needed. Download `inkwell-pdf_<versio
 sudo apt install ./inkwell-pdf_0.11.0_amd64.deb
 ```
 
-Windows 10/11: download `inkwell-pdf-<version>-setup.exe` from the latest release and run it (installs for your user; App Hub for Windows can install and update it too). When a new version is out, a pop-up offers it: **Update** downloads the setup, checks it and starts it. Read aloud downloads the Windows build of Piper.
+Windows 10/11: download `inkwell-pdf-<version>-setup.exe` from the latest release and run it (installs for your user; Reefora Hub for Windows can install and update it too). When a new version is out, a pop-up offers it: **Update** downloads the setup, checks it and starts it. Read aloud downloads the Windows build of Piper.
 
 Open PDFs with **Open**, by dropping them on the window, or with "Open with Reefora PDF" in the file manager. Save (Ctrl+S) and autosave write straight into the PDF wherever it is. The sidebar has the same Web tab (Gemini, ChatGPT, Claude… signed in right inside the app, with Send PDF / page / selection) plus Chat and AI search (API key). Source: `desktop/` (Electron: the same Chromium engine as Chrome and Brave, so pages, text selection and the AI sites behave as in the browser), built on GitHub Actions (`.github/workflows/desktop.yml`).
 
@@ -26,7 +50,7 @@ When a new version is out, a pop-up offers it: **Update** downloads the APK, che
 Source: `android/` (plain Java WebView shell; the web app is copied in at build time).
 
 ## Install (unpacked)
-With [App Hub](https://github.com/Hafij-DEU/Application-hub): install **Reefora PDF** in My Apps ▸ Browser extensions. It unpacks the latest release into `~/Documents/Inkwell PDF Browser Extension` and keeps that folder up to date.
+With [Reefora Hub](https://github.com/Hafij-DEU/Application-hub): install **Reefora PDF** in My Apps ▸ Browser extensions. It unpacks the latest release into `~/Documents/Inkwell PDF Browser Extension` and keeps that folder up to date.
 
 Then, once:
 1. Open `chrome://extensions` (Brave: `brave://extensions`, Edge: `edge://extensions`).
