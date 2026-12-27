@@ -41,6 +41,8 @@ Open PDFs with **Open**, by dropping them on the window, or with "Open with Reef
 
 ## Android app (.apk)
 
+<p align="center"><img src="docs/screenshots/phone.webp" width="300" alt="Reefora PDF on a phone"></p>
+
 `inkwell-pdf-<version>.apk` on the releases page (package `com.hafij.inkwell`). It replaces the old
 Reefora PDF app and installs over it. Open a PDF from Files or any app (Open with / Share), or with the
 Open button. Saving and autosave write back into the same file; the `.xopp` notes next to a PDF ask
