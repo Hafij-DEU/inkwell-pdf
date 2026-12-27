@@ -6,7 +6,7 @@ export const RELEASES = [
     "changes": [
       {
         "type": "New",
-        "text": "In the desktop app, a pop-up tells you when a new version is out. On Ubuntu and Debian it installs it when you press Update. You can skip a version, or turn the daily check off in Settings."
+        "text": "In the desktop and Android apps, a pop-up tells you when a new version is out. Update downloads it, checks the file and installs it: on Windows the setup starts, on Android the install screen opens. You can skip a version, or turn the daily check off in Settings."
       },
       {
         "type": "New",

@@ -301,7 +301,7 @@ handle("count_device", (_e, on) => {
 const updater = require("./update.cjs").create({
   file: path.join(app.getPath("userData"), "update.json"),
   version: process.env.REEFORA_UPDATE_FROM || app.getVersion(), // an old version there shows the pop-up for a test
-  canInstall: () => process.platform === "linux" && app.isPackaged && !process.env.FLATPAK_ID && /^\/(opt|usr)\//.test(process.execPath) && fs.existsSync("/usr/bin/apt-get"),
+  canInstall: () => process.platform === "win32" ? app.isPackaged : process.platform === "linux" && app.isPackaged && !process.env.FLATPAK_ID && /^\/(opt|usr)\//.test(process.execPath) && fs.existsSync("/usr/bin/apt-get"),
 });
 let updateLooked = false; // one window asks at start, not every one
 handle("update_check", (_e, asked) => {
@@ -309,7 +309,17 @@ handle("update_check", (_e, asked) => {
   updateLooked = true;
   return updater.check(asked === true);
 });
-handle("update_install", () => updater.install());
+handle("update_install", async (e) => {
+  const result = await updater.install((percent) => { if (!e.sender.isDestroyed()) e.sender.send("update-progress", percent); });
+  if (result === "setup") {
+    // The setup replaces the app's files, so it starts when the app has closed. A page that still
+    // saves a PDF stops the closing once: try again until it is done.
+    app.once("quit", () => updater.runSetup());
+    setTimeout(() => app.quit(), 1200);
+    setInterval(() => app.quit(), 2500);
+  }
+  return result;
+});
 handle("update_skip", () => updater.skip());
 handle("update_daily", (_e, on) => {
   if (typeof on === "boolean") updater.setEnabled(on);

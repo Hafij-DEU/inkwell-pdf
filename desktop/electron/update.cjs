@@ -1,13 +1,13 @@
 // The in-app updater: looks for a newer Reefora PDF once a day and installs it when the user presses Update.
 // The developer's server is asked first: it asks GitHub with its own key, so GitHub's 60 checks per hour and
 // network do not apply. GitHub is the fallback. The package always comes from this app's own release page and
-// must match the SHA-256 in the release list. Settings › "Check for new versions" turns the daily check off.
+// must match the SHA-256 in the release list. On Windows the setup starts when the app has closed. Settings › "Check for new versions" turns the daily check off.
 "use strict";
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { execFile } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 
 const REPO = "Hafij-DEU/inkwell-pdf";
 const PAGE = `https://github.com/${REPO}/releases/`;
@@ -22,20 +22,27 @@ function newer(latest, current) {
   return false;
 }
 
+/** The package for each system. Others get the release page. */
+const PACKAGES = {
+  linux: (v) => `inkwell-pdf_${v}_amd64.deb`,
+  win32: (v) => `inkwell-pdf-${v}-setup.exe`,
+};
+
 /** The parts of GitHub's answer the pop-up needs. */
-function pick(data) {
+function pick(data, platform = "linux") {
   const version = String(data?.tag_name || "").replace(/^v/, "");
-  const asset = (Array.isArray(data?.assets) ? data.assets : []).find((a) =>
-    String(a?.browser_download_url).startsWith(PAGE + "download/") && /_amd64\.deb$/.test(a.browser_download_url)
+  const wanted = PACKAGES[platform] && `${PAGE}download/${data?.tag_name}/${PACKAGES[platform](version)}`;
+  const asset = (Array.isArray(data?.assets) ? data.assets : []).find((a) => wanted && a?.browser_download_url === wanted
     && /^sha256:[0-9a-f]{64}$/i.test(a.digest || ""));
   const notes = String(data?.body || "").split("\n").map((l) => /^\s*[-*] (.+)/.exec(l)?.[1].replace(/\*\*|`/g, "").trim()).filter(Boolean).slice(0, 8);
-  return { version, notes, page: `${PAGE}tag/v${version}`, deb: asset?.browser_download_url || "", sha256: asset ? asset.digest.slice(7).toLowerCase() : "" };
+  return { version, notes, page: `${PAGE}tag/v${version}`, file: asset?.browser_download_url || "", sha256: asset ? asset.digest.slice(7).toLowerCase() : "" };
 }
 
-function create({ file, version, canInstall, fetch = globalThis.fetch, now = Date.now }) {
+function create({ file, version, canInstall, platform = process.platform, tmp = os.tmpdir(), fetch = globalThis.fetch, now = Date.now }) {
   const load = () => { try { return JSON.parse(fs.readFileSync(file, "utf8")) || {}; } catch { return {}; } };
   const save = (data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file + ".tmp", JSON.stringify({ ...load(), ...data })); fs.renameSync(file + ".tmp", file); };
   let found = null;
+  let setup = ""; // Windows: the checked setup, which starts when the app has closed
 
   async function latest() {
     let error;
@@ -43,7 +50,7 @@ function create({ file, version, canInstall, fetch = globalThis.fetch, now = Dat
       try {
         const r = await fetch(`${source}/repos/${REPO}/releases/latest`, { headers: { accept: "application/vnd.github+json", "user-agent": "reefora-update" }, signal: AbortSignal.timeout(15_000) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return pick(await r.json());
+        return pick(await r.json(), platform);
       } catch (e) { error = e; }
     }
     throw error;
@@ -56,16 +63,35 @@ function create({ file, version, canInstall, fetch = globalThis.fetch, now = Dat
     save({ checked: t });
     if (!newer(release.version, version) || (!asked && state.skipped === release.version)) return null;
     found = release;
-    return { version: release.version, current: version, notes: release.notes, page: release.page, installable: !!release.deb && canInstall() };
+    return { version: release.version, current: version, notes: release.notes, page: release.page, installable: !!release.file && canInstall() };
   }
-  /** Downloads the release that was found, compares its checksum and installs it (asks for the password). */
-  async function install() {
-    if (!found?.deb || !canInstall()) throw new Error("There is no package to install");
-    const r = await fetch(found.deb, { headers: { "user-agent": "reefora-update" }, signal: AbortSignal.timeout(900_000) });
+  /**
+   * Downloads the release that was found and compares its checksum. Linux: installs it (asks for the password).
+   * Windows: keeps the setup for runSetup and returns "setup". progress gets the percent, or -1 when it is unknown.
+   */
+  async function install(progress = () => {}) {
+    if (!found?.file || !canInstall()) throw new Error("There is no package to install");
+    const r = await fetch(found.file, { headers: { "user-agent": "reefora-update" }, signal: AbortSignal.timeout(900_000) });
     if (!r.ok) throw new Error(`Download failed: HTTP ${r.status}`);
-    const data = Buffer.from(await r.arrayBuffer());
+    const total = Number(r.headers.get("content-length")) || 0;
+    const parts = [];
+    let done = 0, shown = null;
+    for await (const part of r.body) {
+      parts.push(part);
+      done += part.length;
+      const percent = total ? Math.min(100, Math.floor(done * 100 / total)) : -1;
+      if (percent !== shown) progress(shown = percent);
+    }
+    const data = Buffer.concat(parts);
     if (createHash("sha256").update(data).digest("hex") !== found.sha256) throw new Error("The download does not match its checksum, so it was not installed");
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reefora-update-"));
+    if (platform === "win32") {
+      // The setup of an earlier update could not be deleted while it ran.
+      for (const old of fs.readdirSync(tmp)) if (old.startsWith("reefora-pdf-setup-")) fs.rmSync(path.join(tmp, old), { recursive: true, force: true });
+      setup = path.join(fs.mkdtempSync(path.join(tmp, "reefora-pdf-setup-")), path.posix.basename(found.file));
+      fs.writeFileSync(setup, data);
+      return "setup";
+    }
+    const dir = fs.mkdtempSync(path.join(tmp, "reefora-update-"));
     try {
       const deb = path.join(dir, "update.deb");
       fs.writeFileSync(deb, data);
@@ -76,8 +102,14 @@ function create({ file, version, canInstall, fetch = globalThis.fetch, now = Dat
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     return true;
   }
+  /** Starts the setup that install left ready. "--updated": it keeps the folder the app is in. */
+  function runSetup(start = spawn) {
+    if (!setup) return;
+    start(setup, ["--updated"], { detached: true, stdio: "ignore" }).unref();
+    setup = "";
+  }
   return {
-    check, install,
+    check, install, runSetup,
     skip: () => { if (found) save({ skipped: found.version }); },
     enabled: () => load().off !== true,
     setEnabled: (on) => save({ off: !on }),

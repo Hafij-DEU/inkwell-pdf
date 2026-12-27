@@ -78,6 +78,11 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    // UpdateInstall holds a Handler, which does nothing in the tests on the computer.
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
     androidResources {
         noCompress 'pdf'
     }
@@ -87,4 +92,8 @@ androidComponents {
     onVariants(selector().all()) { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(copyWeb, { it.outputDir })
     }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
 }

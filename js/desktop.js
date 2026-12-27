@@ -1,6 +1,8 @@
 // Inkwell PDF apps: file access and the Web AI panel through the app around the page.
 // D is null in the browser extension, so every caller checks it first.
 
+import { create as createUpdater } from "./update-android.js";
+
 // ---- Android app (com.hafij.inkwell): the same calls through the Java bridge "InkwellAndroid".
 // Files are Android documents; their paths look like /saf/<encoded address>/<name>.pdf.
 const A = globalThis.InkwellAndroid;
@@ -12,7 +14,7 @@ const callAs = (id, fn, ...args) => new Promise((res, rej) => {
   try { A[fn](id, ...args); } catch (e) { waiting.delete(id); rej(e); }
 });
 const call = (fn, ...args) => callAs("c" + ++seq, fn, ...args);
-const handlers = { drop: null, save: null };
+const handlers = { drop: null, save: null, update: null };
 const ttsRanges = new Map();
 if (A) {
   globalThis.__inkwellA = {
@@ -26,6 +28,7 @@ if (A) {
     ttsRange(id, start, end) { ttsRanges.get(id)?.(start, end); },
     drop(paths) { handlers.drop?.(paths || []); },
     save() { handlers.save?.(); },
+    update(state, percent, error) { handlers.update?.({ state, percent, error }); },
   };
 }
 const b64 = (u8) => {
@@ -35,6 +38,13 @@ const b64 = (u8) => {
 };
 
 const px = (r) => { const k = globalThis.devicePixelRatio || 1; return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * k)); };
+
+const androidUpdater = A ? createUpdater({
+  version: A.appVersion?.() || "",
+  ask: (source) => call("updateFetch", source),
+  install: (url, sha256) => A.updateInstall(url, sha256),
+  storage: globalThis.localStorage,
+}) : null;
 
 const androidD = A ? {
   android: true,
@@ -68,6 +78,13 @@ const androidD = A ? {
     if (typeof on === "boolean") A.setCountDevice(on);
     return Promise.resolve(A.countDevice());
   },
+  updateCheck: (asked) => androidUpdater.check(asked === true),
+  async updateInstall() { androidUpdater.install(); },
+  updateSkip() { androidUpdater.skip(); },
+  updateDaily: (on) => Promise.resolve(androidUpdater.daily(on)),
+  updateCancel() { A.updateCancel(); },
+  /** fn gets { state: "idle" | "permission" | "downloading" | "confirm" | "failed", percent, error }, now and on every change. */
+  updateWatch(fn) { handlers.update = fn; A.updateState(); },
   startupFiles() {
     return Promise.resolve(JSON.parse(A.startupFiles() || "[]"));
   },
@@ -148,6 +165,7 @@ const electronD = E ? (() => {
   countDevice: (on) => clean(E.countDevice(on)),
   updateCheck: (asked) => clean(E.updateCheck(asked)),
   updateInstall: () => clean(E.updateInstall()),
+  onUpdateProgress: (fn) => E.onUpdateProgress(fn),
   updateSkip: () => E.updateSkip(),
   updateDaily: (on) => E.updateDaily(on),
   updateRestart: () => E.updateRestart(),

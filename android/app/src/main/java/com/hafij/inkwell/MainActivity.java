@@ -47,6 +47,8 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -373,8 +375,52 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        UpdateInstall.resumed(this, this::showUpdate);
+    }
+
+    private static final String[] UPDATE_STATES = {"idle", "permission", "downloading", "confirm", "failed"};
+
+    /** Tells the page's pop-up how the update stands. */
+    private void showUpdate(int state, int percent, String error) {
+        js("window.__inkwellA&&__inkwellA.update('" + UPDATE_STATES[state] + "'," + percent + ","
+            + JSONObject.quote(error == null ? "" : error) + ")");
+    }
+
+    /** Only an APK from this app's own releases is installed, whatever the page asks for. */
+    static boolean ownApk(String url) {
+        return url != null && url.matches(
+            "https://github\\.com/Hafij-DEU/inkwell-pdf/releases/download/v?[0-9.]+/inkwell-pdf-[0-9.]+\\.apk");
+    }
+
+    private static final String[] UPDATE_SOURCES = {
+        "https://app-counter.hafijbd.workers.dev/v1/github", "https://api.github.com"};
+
+    private static String latestRelease(int source) throws Exception {
+        HttpURLConnection h = (HttpURLConnection) new URL(UPDATE_SOURCES[source]
+            + "/repos/Hafij-DEU/inkwell-pdf/releases/latest").openConnection();
+        try {
+            h.setConnectTimeout(15_000);
+            h.setReadTimeout(15_000);
+            h.setRequestProperty("Accept", "application/vnd.github+json");
+            h.setRequestProperty("User-Agent", "reefora-update");
+            if (h.getResponseCode() != 200) throw new java.io.IOException("HTTP " + h.getResponseCode());
+            try (InputStream in = h.getInputStream()) {
+                ByteArrayOutputStream b = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
+                return b.toString("UTF-8");
+            }
+        } finally {
+            h.disconnect();
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
+        UpdateInstall.paused(this);
         // Save now: the app may be closed while it is in the background.
         if (main != null) js("dispatchEvent(new Event('pagehide'))");
     }
@@ -715,6 +761,43 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setCountDevice(boolean on) {
             DeviceCount.setEnabled(MainActivity.this, on);
+        }
+
+        @JavascriptInterface
+        public String appVersion() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        /** The newest release as GitHub describes it, from the developer's server (0) or GitHub (1). */
+        @JavascriptInterface
+        public void updateFetch(String id, int source) {
+            new Thread(() -> {
+                try {
+                    done(id, true, latestRelease(source));
+                } catch (Exception e) {
+                    done(id, false, String.valueOf(e.getMessage()));
+                }
+            }, "update-check").start();
+        }
+
+        @JavascriptInterface
+        public void updateInstall(String url, String sha256) {
+            if (!ownApk(url) || sha256 == null || !sha256.matches("[0-9a-f]{64}")) return;
+            runOnUiThread(() -> UpdateInstall.start(MainActivity.this, url, sha256));
+        }
+
+        @JavascriptInterface
+        public void updateCancel() {
+            runOnUiThread(() -> UpdateInstall.cancel(MainActivity.this));
+        }
+
+        @JavascriptInterface
+        public void updateState() {
+            runOnUiThread(UpdateInstall::report);
         }
 
         @JavascriptInterface

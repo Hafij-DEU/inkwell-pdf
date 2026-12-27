@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld("inkwellElectron", {
   countDevice: (on) => call("count_device", on),
   updateCheck: (asked) => call("update_check", asked),
   updateInstall: () => call("update_install"),
+  onUpdateProgress: (fn) => on("update-progress", fn),
   updateSkip: () => call("update_skip"),
   updateDaily: (on) => call("update_daily", on),
   updateRestart: () => call("update_restart"),

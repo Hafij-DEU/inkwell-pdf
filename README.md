@@ -11,7 +11,7 @@ The same editor as its own app, no browser needed. Download `inkwell-pdf_<versio
 sudo apt install ./inkwell-pdf_0.11.0_amd64.deb
 ```
 
-Windows 10/11: download `inkwell-pdf-<version>-setup.exe` from the latest release and run it (installs for your user; App Hub for Windows can install and update it too). Read aloud downloads the Windows build of Piper.
+Windows 10/11: download `inkwell-pdf-<version>-setup.exe` from the latest release and run it (installs for your user; App Hub for Windows can install and update it too). When a new version is out, a pop-up offers it: **Update** downloads the setup, checks it and starts it. Read aloud downloads the Windows build of Piper.
 
 Open PDFs with **Open**, by dropping them on the window, or with "Open with Reefora PDF" in the file manager. Save (Ctrl+S) and autosave write straight into the PDF wherever it is. The sidebar has the same Web tab (Gemini, ChatGPT, Claude… signed in right inside the app, with Send PDF / page / selection) plus Chat and AI search (API key). Source: `desktop/` (Electron: the same Chromium engine as Chrome and Brave, so pages, text selection and the AI sites behave as in the browser), built on GitHub Actions (`.github/workflows/desktop.yml`).
 
@@ -22,6 +22,7 @@ Reefora PDF app and installs over it. Open a PDF from Files or any app (Open wit
 Open button. Saving and autosave write back into the same file; the `.xopp` notes next to a PDF ask
 once where to go. Pen pressure, stylus eraser (eraser end or side button), two-finger pinch zoom,
 long-press text selection with the highlight bar, and the Web AI panel all work.
+When a new version is out, a pop-up offers it: **Update** downloads the APK, checks it and opens Android's install screen.
 Source: `android/` (plain Java WebView shell; the web app is copied in at build time).
 
 ## Install (unpacked)
